@@ -60,29 +60,29 @@ jobs:
             runner: ubuntu-latest
             arch_flag: --x64
             needs_linux_build_tools: false
-            pattern: apps/desktop/dist/*.AppImage
+            pattern: apps/desktop/release/*.AppImage
             artifact: superset-linux-x64
           - display: Linux aarch64 (AppImage)
             runner: ubuntu-24.04-arm
             arch_flag: --arm64
             needs_linux_build_tools: true
-            pattern: apps/desktop/dist/*.AppImage
+            pattern: apps/desktop/release/*.AppImage
             artifact: superset-linux-arm64
           - display: macOS arm64 (DMG)
             runner: macos-latest
             arch_flag: --arm64
             needs_linux_build_tools: false
             pattern: |
-              apps/desktop/dist/*.dmg
-              apps/desktop/dist/*.zip
+              apps/desktop/release/*.dmg
+              apps/desktop/release/*.zip
             artifact: superset-macos-arm64
           - display: macOS x86_64 (DMG)
             runner: macos-latest
             arch_flag: --x64
             needs_linux_build_tools: false
             pattern: |
-              apps/desktop/dist/*.dmg
-              apps/desktop/dist/*.zip
+              apps/desktop/release/*.dmg
+              apps/desktop/release/*.zip
             artifact: superset-macos-x64
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +95,14 @@ jobs:
         with:
           bun-version-file: .bun-version
       - name: Install root deps
-        run: bun install --frozen-lockfile
+        run: |
+          install_once() { bun install --frozen-lockfile; }
+          if ! install_once; then
+            echo "::warning::bun install failed, clearing cache and retrying"
+            bun pm cache rm || true
+            rm -rf ~/.bun/install/cache || true
+            install_once
+          fi
       - name: Prebuild (generate icons, compile app, copy native modules, validate)
         working-directory: apps/desktop
         run: bun run prebuild

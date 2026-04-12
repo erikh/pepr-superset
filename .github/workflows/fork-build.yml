@@ -28,17 +28,22 @@ jobs:
         run: |
           sha="${{ steps.upstream.outputs.sha }}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          required='["Sherif","Lint","Test","Typecheck","Build"]'
           runs=$(gh api "repos/superset-sh/superset/commits/$sha/check-runs" --paginate)
-          total=$(echo "$runs" | jq '[.check_runs[]] | length')
-          bad=$(echo "$runs" | jq '[.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")] | length')
-          if [ "$total" = "0" ]; then
-            echo "::warning::No upstream checks recorded for $sha; refusing to build."
+          report=$(echo "$runs" | jq --argjson req "$required" '[.check_runs[] | select(.name as $n | $req | index($n)) | {name, status, conclusion}]')
+          echo "Required check states:"
+          echo "$report" | jq .
+          failing=$(echo "$report" | jq '[.[] | select(.conclusion != "success")] | length')
+          have=$(echo "$report" | jq 'length')
+          want=$(echo "$required" | jq 'length')
+          if [ "$have" != "$want" ]; then
+            echo "::warning::Only $have/$want required upstream checks present on $sha; refusing to build."
             echo "proceed=false" >> "$GITHUB_OUTPUT"
-          elif [ "$bad" != "0" ]; then
-            echo "::warning::Upstream $sha has $bad failing/pending checks; refusing to build."
+          elif [ "$failing" != "0" ]; then
+            echo "::warning::$failing/$want required upstream checks not successful on $sha; refusing to build."
             echo "proceed=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Upstream $sha is green — proceeding."
+            echo "All $want required upstream checks green on $sha — proceeding."
             echo "proceed=true" >> "$GITHUB_OUTPUT"
           fi
 

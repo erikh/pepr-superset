@@ -1,0 +1,98 @@
+name: Fork build
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  gate:
+    name: Check upstream CI
+    runs-on: ubuntu-latest
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+      upstream_sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Find matching upstream commit
+        id: upstream
+        run: |
+          git remote add upstream https://github.com/superset-sh/superset.git
+          git fetch upstream main --depth=200
+          sha=$(git merge-base HEAD upstream/main)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Check upstream CI status
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha="${{ steps.upstream.outputs.sha }}"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          runs=$(gh api "repos/superset-sh/superset/commits/$sha/check-runs" --paginate)
+          total=$(echo "$runs" | jq '[.check_runs[]] | length')
+          bad=$(echo "$runs" | jq '[.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")] | length')
+          if [ "$total" = "0" ]; then
+            echo "::warning::No upstream checks recorded for $sha; refusing to build."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          elif [ "$bad" != "0" ]; then
+            echo "::warning::Upstream $sha has $bad failing/pending checks; refusing to build."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Upstream $sha is green — proceeding."
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: ${{ matrix.display }}
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - display: Linux x86_64 (AppImage)
+            runner: ubuntu-latest
+            arch_flag: --x64
+            pattern: apps/desktop/dist/*.AppImage
+            artifact: superset-linux-x64
+          - display: Linux aarch64 (AppImage)
+            runner: ubuntu-24.04-arm
+            arch_flag: --arm64
+            pattern: apps/desktop/dist/*.AppImage
+            artifact: superset-linux-arm64
+          - display: macOS arm64 (DMG)
+            runner: macos-latest
+            arch_flag: --arm64
+            pattern: |
+              apps/desktop/dist/*.dmg
+              apps/desktop/dist/*.zip
+            artifact: superset-macos-arm64
+          - display: macOS x86_64 (DMG)
+            runner: macos-13
+            arch_flag: --x64
+            pattern: |
+              apps/desktop/dist/*.dmg
+              apps/desktop/dist/*.zip
+            artifact: superset-macos-x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Install root deps
+        run: bun install --frozen-lockfile
+      - name: Compile Electron app
+        working-directory: apps/desktop
+        run: bun run compile:app
+      - name: Package for ${{ matrix.display }}
+        working-directory: apps/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: bun run package -- --publish never --config electron-builder.ts ${{ matrix.arch_flag }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.pattern }}
+          if-no-files-found: error
+          retention-days: 14

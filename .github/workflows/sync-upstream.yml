@@ -1,0 +1,70 @@
+name: Sync upstream
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git
+        run: |
+          git config user.name "pepr-ai-sync[bot]"
+          git config user.email "sync@pepr-ai.invalid"
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/superset-sh/superset.git
+          git fetch upstream main
+
+      - name: Check upstream CI status
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha=$(git rev-parse upstream/main)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+          runs=$(gh api "repos/superset-sh/superset/commits/$sha/check-runs" --paginate)
+          total=$(echo "$runs" | jq '[.check_runs[]] | length')
+          if [ "$total" = "0" ]; then
+            echo "No upstream checks yet for $sha — skipping."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          bad=$(echo "$runs" | jq '[.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")] | length')
+          if [ "$bad" != "0" ]; then
+            echo "Upstream CI not fully green for $sha ($bad non-passing checks) — skipping."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Upstream $sha is green — proceeding."
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Rebase onto upstream
+        if: steps.check.outputs.proceed == 'true'
+        run: |
+          git rebase upstream/main || {
+            echo "::error::Rebase conflict — manual intervention required."
+            git rebase --abort
+            exit 1
+          }
+
+      - name: Push
+        if: steps.check.outputs.proceed == 'true'
+        run: git push --force-with-lease origin HEAD

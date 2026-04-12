@@ -59,37 +59,46 @@ jobs:
           - display: Linux x86_64 (AppImage)
             runner: ubuntu-latest
             arch_flag: --x64
+            needs_linux_build_tools: false
             pattern: apps/desktop/dist/*.AppImage
             artifact: superset-linux-x64
           - display: Linux aarch64 (AppImage)
             runner: ubuntu-24.04-arm
             arch_flag: --arm64
+            needs_linux_build_tools: true
             pattern: apps/desktop/dist/*.AppImage
             artifact: superset-linux-arm64
           - display: macOS arm64 (DMG)
             runner: macos-latest
             arch_flag: --arm64
+            needs_linux_build_tools: false
             pattern: |
               apps/desktop/dist/*.dmg
               apps/desktop/dist/*.zip
             artifact: superset-macos-arm64
           - display: macOS x86_64 (DMG)
-            runner: macos-13
+            runner: macos-latest
             arch_flag: --x64
+            needs_linux_build_tools: false
             pattern: |
               apps/desktop/dist/*.dmg
               apps/desktop/dist/*.zip
             artifact: superset-macos-x64
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux build tools (for native module rebuilds)
+        if: matrix.needs_linux_build_tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
       - name: Install root deps
         run: bun install --frozen-lockfile
-      - name: Compile Electron app
+      - name: Prebuild (generate icons, compile app, copy native modules, validate)
         working-directory: apps/desktop
-        run: bun run compile:app
+        run: bun run prebuild
       - name: Package for ${{ matrix.display }}
         working-directory: apps/desktop
         env:

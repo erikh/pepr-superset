@@ -154,8 +154,8 @@ jobs:
           - tag: pepr-linux-x64-latest
             artifact: superset-linux-x64
             title_suffix: Linux x86_64
-          - tag: pepr-linux-arm64-latest
-            artifact: superset-linux-arm64
+          - tag: pepr-linux-aarch64-latest
+            artifact: superset-linux-aarch64
             title_suffix: Linux aarch64
           - tag: pepr-macos-arm64-latest
             artifact: superset-macos-arm64

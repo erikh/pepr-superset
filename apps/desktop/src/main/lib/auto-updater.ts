@@ -31,7 +31,8 @@ const UPDATE_CHECK_INTERVAL_MS = 1000 * 60 * 60 * 4; // 4 hours
 
 // Each platform+arch has its own rolling release tag on pepr-ai/superset.
 // Partitioning releases per-arch avoids electron-builder's fixed latest-*.yml
-// filename clobbering when multiple arches share one release.
+// filename clobbering when multiple arches share one release. Linux uses
+// the Linux ecosystem name `aarch64`; macOS uses Apple's `arm64`.
 function getFeedUrlForTarget(): string | null {
 	const base = "https://github.com/pepr-ai/superset/releases/download";
 	const p = osPlatform();
@@ -39,7 +40,8 @@ function getFeedUrlForTarget(): string | null {
 	if (p === "darwin" && a === "arm64") return `${base}/pepr-macos-arm64-latest`;
 	if (p === "darwin" && a === "x64") return `${base}/pepr-macos-x64-latest`;
 	if (p === "linux" && a === "x64") return `${base}/pepr-linux-x64-latest`;
-	if (p === "linux" && a === "arm64") return `${base}/pepr-linux-arm64-latest`;
+	if (p === "linux" && a === "arm64")
+		return `${base}/pepr-linux-aarch64-latest`;
 	return null;
 }
 

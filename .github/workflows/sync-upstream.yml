@@ -111,7 +111,7 @@ jobs:
           upstream_ver=$(jq -r '.version' apps/desktop/package.json)
           mmp=${upstream_ver%%-*}
           IFS=. read -r maj min pat <<< "$mmp"
-          pepr_ver="${maj}.${min}.$((pat + 1))-pepr.$(date -u +%Y%m%d)"
+          pepr_ver="${maj}.${min}.$((pat + 1))-pepr.$(date -u +%Y%m%d%H%M)"
           echo "upstream_ver=$upstream_ver" >> "$GITHUB_OUTPUT"
           echo "pepr_ver=$pepr_ver" >> "$GITHUB_OUTPUT"
           echo "upstream version: $upstream_ver"

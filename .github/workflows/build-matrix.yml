@@ -25,7 +25,7 @@ jobs:
             needs_linux_build_tools: false
             pattern: |
               apps/desktop/release/*.AppImage
-              apps/desktop/release/latest-linux*.yml
+              apps/desktop/release/latest-linux.yml
             artifact: superset-linux-x64
           - display: Linux aarch64 (AppImage)
             runner: ubuntu-24.04-arm
@@ -33,7 +33,7 @@ jobs:
             needs_linux_build_tools: true
             pattern: |
               apps/desktop/release/*.AppImage
-              apps/desktop/release/latest-linux*.yml
+              apps/desktop/release/latest-linux.yml
             artifact: superset-linux-aarch64
           - display: macOS arm64 (DMG)
             runner: macos-latest
@@ -92,14 +92,17 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: bun run package -- --publish never --config electron-builder.ts ${{ matrix.arch_flag }}
-      - name: List release dir contents
-        working-directory: apps/desktop
+      - name: Normalize Linux arm64 update manifest name
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        working-directory: apps/desktop/release
         shell: bash
         run: |
-          echo "=== release/ ==="
-          ls -la release/ 2>/dev/null || echo "no release/ dir"
-          echo "=== find *.yml under apps/desktop ==="
-          find . -name "*.yml" -not -path "./node_modules/*" -not -path "./dist/*" 2>/dev/null || true
+          # electron-builder names the manifest latest-linux-arm64.yml for the
+          # non-default Linux arch. electron-updater's generic provider only
+          # looks for latest-linux.yml, so rename to the canonical filename.
+          if [ -f latest-linux-arm64.yml ] && [ ! -f latest-linux.yml ]; then
+            cp latest-linux-arm64.yml latest-linux.yml
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

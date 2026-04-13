@@ -1,0 +1,128 @@
+import type {
+	HookArgs,
+	HookHandler,
+	HookName,
+	HookResult,
+	PluginAPI,
+	PluginContext,
+} from "@pepr-ai/superset-plugin-api";
+
+interface RegisteredHandler {
+	source: string;
+	// Using `unknown` here keeps the map invariant; we re-type on dispatch.
+	handler: HookHandler<HookName>;
+}
+
+type DefaultImpl<K extends HookName> = (
+	args: HookArgs<K>,
+) => Promise<HookResult<K>>;
+
+/**
+ * Central registry for plugin hook chains.
+ *
+ * For each hook name the registry holds:
+ *   - zero or more plugin handlers (order = registration order)
+ *   - one default implementation (registered by the host at startup)
+ *
+ * `dispatch(name, args)` walks the chain of plugin handlers; each handler
+ * can call `next()` to hand control to the next handler or eventually the
+ * default. If a handler short-circuits by not calling `next()`, lower
+ * handlers (and the default) never run.
+ */
+export class HookRegistry {
+	private chains = new Map<HookName, RegisteredHandler[]>();
+	private defaults = new Map<HookName, DefaultImpl<HookName>>();
+
+	setDefault<K extends HookName>(name: K, impl: DefaultImpl<K>): void {
+		this.defaults.set(name, impl as unknown as DefaultImpl<HookName>);
+	}
+
+	register<K extends HookName>(
+		source: string,
+		name: K,
+		handler: HookHandler<K>,
+	): void {
+		const list = this.chains.get(name) ?? [];
+		list.push({ source, handler: handler as unknown as HookHandler<HookName> });
+		this.chains.set(name, list);
+	}
+
+	async dispatch<K extends HookName>(
+		name: K,
+		args: HookArgs<K>,
+	): Promise<HookResult<K>> {
+		const chain = this.chains.get(name) ?? [];
+		const defaultImpl = this.defaults.get(name) as DefaultImpl<K> | undefined;
+
+		let index = 0;
+		const next = async (
+			currentArgs: HookArgs<K> = args,
+		): Promise<HookResult<K>> => {
+			if (index < chain.length) {
+				const entry = chain[index];
+				index += 1;
+				const handler = entry.handler as unknown as HookHandler<K>;
+				return handler(currentArgs, next);
+			}
+			if (defaultImpl) {
+				return defaultImpl(currentArgs);
+			}
+			throw new Error(`No default impl registered for hook "${String(name)}"`);
+		};
+
+		return next(args);
+	}
+
+	hasDefault(name: HookName): boolean {
+		return this.defaults.has(name);
+	}
+
+	chainLength(name: HookName): number {
+		return (this.chains.get(name) ?? []).length;
+	}
+
+	/** Returns an ordered list of plugin sources for a hook, for debug/UI. */
+	describeChain(name: HookName): string[] {
+		return (this.chains.get(name) ?? []).map((entry) => entry.source);
+	}
+
+	/** Clears all plugin chains and defaults. Intended for tests. */
+	reset(): void {
+		this.chains.clear();
+		this.defaults.clear();
+	}
+
+	/**
+	 * Produces the `PluginAPI` object handed to a plugin's `register()`.
+	 * All calls funnel through this registry; the plugin's name is stamped
+	 * onto each handler for logging/debug.
+	 */
+	apiFor(context: PluginContext): PluginAPI {
+		return {
+			context,
+			registerHook: <K extends HookName>(
+				name: K,
+				handler: HookHandler<K>,
+			) => {
+				this.register(context.pluginName, name, handler);
+			},
+			log: (...args: unknown[]) => {
+				console.log(`[plugin:${context.pluginName}]`, ...args);
+			},
+		};
+	}
+}
+
+let _registry: HookRegistry | null = null;
+
+export function getRegistry(): HookRegistry {
+	if (_registry === null) {
+		_registry = new HookRegistry();
+	}
+	return _registry;
+}
+
+/** Intended for tests only — forces a fresh registry on next getRegistry(). */
+export function resetRegistryForTest(): void {
+	_registry = null;
+}

@@ -1,0 +1,5 @@
+{
+	"name": "@pepr-ai/sample-good-plugin",
+	"version": "0.0.1",
+	"main": "./index.cjs"
+}

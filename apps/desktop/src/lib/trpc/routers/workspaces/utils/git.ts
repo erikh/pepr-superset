@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { getRegistry } from "main/lib/plugins/registry";
 import type { BranchPrefixMode } from "@superset/local-db";
 import friendlyWords from "friendly-words";
 import {
@@ -544,6 +545,25 @@ export async function createWorktree(
 	worktreePath: string,
 	startPoint = "origin/main",
 ): Promise<void> {
+	return getRegistry().dispatch("worktree:create", {
+		mainRepoPath,
+		branch,
+		worktreePath,
+		startPoint,
+	});
+}
+
+export async function createWorktreeLocal({
+	mainRepoPath,
+	branch,
+	worktreePath,
+	startPoint = "origin/main",
+}: {
+	mainRepoPath: string;
+	branch: string;
+	worktreePath: string;
+	startPoint?: string;
+}): Promise<void> {
 	try {
 		const parentDir = join(worktreePath, "..");
 		await mkdir(parentDir, { recursive: true });
@@ -606,7 +626,15 @@ export async function createWorktree(
  * Creates a worktree from an existing branch (local or remote).
  * Unlike createWorktree, this does NOT create a new branch.
  */
-export async function createWorktreeFromExistingBranch({
+export async function createWorktreeFromExistingBranch(args: {
+	mainRepoPath: string;
+	branch: string;
+	worktreePath: string;
+}): Promise<void> {
+	return getRegistry().dispatch("worktree:createFromBranch", args);
+}
+
+export async function createWorktreeFromExistingBranchLocal({
 	mainRepoPath,
 	branch,
 	worktreePath,
@@ -729,6 +757,19 @@ export async function removeWorktree(
 	mainRepoPath: string,
 	worktreePath: string,
 ): Promise<void> {
+	return getRegistry().dispatch("worktree:remove", {
+		mainRepoPath,
+		worktreePath,
+	});
+}
+
+export async function removeWorktreeLocal({
+	mainRepoPath,
+	worktreePath,
+}: {
+	mainRepoPath: string;
+	worktreePath: string;
+}): Promise<void> {
 	try {
 		// Rename the worktree to a sibling temp dir (same filesystem to avoid EXDEV),
 		// then `git worktree prune` to clean metadata, then delete in background.
@@ -821,6 +862,17 @@ export interface ExternalWorktree {
 export async function listExternalWorktrees(
 	mainRepoPath: string,
 ): Promise<ExternalWorktree[]> {
+	const result = await getRegistry().dispatch("worktree:list", {
+		mainRepoPath,
+	});
+	return result as ExternalWorktree[];
+}
+
+export async function listExternalWorktreesLocal({
+	mainRepoPath,
+}: {
+	mainRepoPath: string;
+}): Promise<ExternalWorktree[]> {
 	try {
 		const git = await getSimpleGitWithShellPath(mainRepoPath);
 		const output = await git.raw(["worktree", "list", "--porcelain"]);

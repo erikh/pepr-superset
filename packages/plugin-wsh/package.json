@@ -1,0 +1,36 @@
+{
+	"name": "@pepr-ai/superset-plugin-wsh",
+	"version": "0.1.0",
+	"description": "Superset desktop plugin that routes worktree, repo, auth, and config hooks through a wsh RESP2 backend.",
+	"type": "module",
+	"license": "Elastic-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/pepr-ai/superset.git",
+		"directory": "packages/plugin-wsh"
+	},
+	"main": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"default": "./src/index.ts"
+		}
+	},
+	"files": [
+		"src",
+		"README.md"
+	],
+	"scripts": {
+		"clean": "git clean -xdf .cache .turbo dist node_modules",
+		"typecheck": "tsc --noEmit --emitDeclarationOnly false",
+		"test": "bun test"
+	},
+	"dependencies": {
+		"@pepr-ai/superset-plugin-api": "workspace:*"
+	},
+	"devDependencies": {
+		"@superset/typescript": "workspace:*",
+		"bun-types": "^1.3.1",
+		"typescript": "^5.9.3"
+	}
+}

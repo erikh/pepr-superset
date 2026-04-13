@@ -27,6 +27,7 @@ import { setupAgentHooks } from "./lib/agent-setup";
 import { initAppState } from "./lib/app-state";
 import { requestAppleEventsAccess } from "./lib/apple-events-permission";
 import { setupAutoUpdater } from "./lib/auto-updater";
+import { initPlugins } from "./lib/plugins/init";
 import { resolveDevWorkspaceName } from "./lib/dev-workspace-name";
 import { setWorkspaceDockIcon } from "./lib/dock-icon";
 import { loadWebviewBrowserExtension } from "./lib/extensions";
@@ -370,6 +371,11 @@ if (!gotTheLock) {
 
 		await makeAppSetup(() => MainWindow());
 		setupAutoUpdater();
+		// Plugin host: register built-in defaults and load ~/.superset/plugins/.
+		// Non-fatal: plugin failures are logged but do not block startup.
+		await initPlugins().catch((error) => {
+			console.error("[plugins] initPlugins failed:", error);
+		});
 		initTray();
 
 		const coldStartUrl = findDeepLinkInArgv(process.argv);

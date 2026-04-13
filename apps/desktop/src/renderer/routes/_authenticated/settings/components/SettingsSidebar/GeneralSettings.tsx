@@ -36,6 +36,7 @@ type SettingsRoute =
 	| "/settings/integrations"
 	| "/settings/billing"
 	| "/settings/api-keys"
+	| "/settings/plugins"
 	| "/settings/security"
 	| "/settings/permissions";
 
@@ -149,6 +150,12 @@ const SECTION_GROUPS: SectionGroup[] = [
 	{
 		label: "System",
 		items: [
+			{
+				id: "/settings/plugins",
+				section: "plugins",
+				label: "Plugins",
+				icon: <HiOutlinePuzzlePiece className="h-4 w-4" />,
+			},
 			{
 				id: "/settings/security",
 				section: "security",

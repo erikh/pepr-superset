@@ -16,6 +16,7 @@ export type SettingsSection =
 	| "billing"
 	| "apikeys"
 	| "permissions"
+	| "plugins"
 	| "security"
 	| "project";
 

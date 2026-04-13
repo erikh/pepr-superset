@@ -87,6 +87,7 @@
 		"@superset/local-db": "workspace:*",
 		"@superset/macos-process-metrics": "workspace:*",
 		"@superset/panes": "workspace:*",
+		"@pepr-ai/superset-plugin-api": "workspace:*",
 		"@superset/shared": "workspace:*",
 		"@superset/trpc": "workspace:*",
 		"@superset/ui": "workspace:*",

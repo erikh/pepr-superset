@@ -53,6 +53,14 @@ export type ConfigValue =
 // Master hook table: maps hook name → { args, result }.
 // To add a new hook, extend this interface; the registry and plugin API
 // pick up the new entry automatically via TypeScript inference.
+//
+// IMPORTANT: Superset's platform auth layer (sign-in, token storage, token
+// refresh, token invalidation) is deliberately NOT exposed as a plugin
+// hook. That layer is covered by Superset's commercial license provisions
+// and plugins must neither replace it nor impersonate it. Plugins can
+// still *observe* the signed-in state through read-only APIs Superset may
+// provide, but they cannot intercept sign-in or mutate the stored token.
+// Do not add `auth:*` hooks here.
 export interface SupersetHooks {
 	"worktree:create": {
 		args: {
@@ -90,14 +98,6 @@ export interface SupersetHooks {
 			options: PtySpawnOptions;
 		};
 		result: PtyHandle;
-	};
-	"auth:signIn": {
-		args: { provider: string };
-		result: { url: string };
-	};
-	"auth:getToken": {
-		args: Record<string, never>;
-		result: string | null;
 	};
 	"config:get": {
 		args: { repoPath: string; key: string };

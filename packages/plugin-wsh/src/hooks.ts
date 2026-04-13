@@ -8,11 +8,15 @@
 //   worktree:remove          → WORKTREE RM <repo> <name>
 //   worktree:list            → WORKTREE LIST <repo>
 //   repo:clone               → CLONE <url> <name>
-//   auth:signIn              → CLAUDE LOGIN
-//   auth:getToken            → CLAUDE STATUS
 //   config:get               → ENV GET <key>
 //   config:set               → ENV SET <key> <value>
 //   pty:spawn                → not yet supported (throws)
+//
+// NOTE: wsh exposes CLAUDE LOGIN / CLAUDE STATUS for driving the remote
+// `claude` CLI device-code flow, but Superset's platform auth layer
+// (auth:signIn / auth:getToken) is deliberately NOT plugin-replaceable
+// per PEPR.md. Those hooks don't exist in the plugin API, so this plugin
+// does not (and cannot) claim them.
 
 import { basename } from "node:path";
 import type {
@@ -20,11 +24,7 @@ import type {
 	WorktreeInfo,
 } from "@pepr-ai/superset-plugin-api";
 import type { WshTransport } from "./client";
-import {
-	type RespReply,
-	replyToString,
-	replyToStringArray,
-} from "./resp2";
+import { type RespReply, replyToString, replyToStringArray } from "./resp2";
 
 function repoNameFromPath(mainRepoPath: string): string {
 	const base = basename(mainRepoPath);
@@ -120,33 +120,6 @@ export function buildHooks(transport: WshTransport) {
 			const reply = await transport.command(["CLONE", url, name]);
 			ensureSimpleOk(reply, "CLONE");
 		}) satisfies HookHandler<"repo:clone">,
-
-		"auth:signIn": (async (_args, _next) => {
-			const reply = await transport.command(["CLAUDE", "LOGIN"]);
-			if (reply.kind === "error") {
-				throw new Error(`CLAUDE LOGIN failed: ${reply.value}`);
-			}
-			// CLAUDE LOGIN streams a device-code URL as a bulk string reply.
-			const url = replyToString(reply);
-			return { url: url ?? "" };
-		}) satisfies HookHandler<"auth:signIn">,
-
-		"auth:getToken": (async (_args, _next) => {
-			const reply = await transport.command(["CLAUDE", "STATUS"]);
-			if (reply.kind === "error") {
-				return null;
-			}
-			// STATUS returns a bulk string ("logged-in" / "logged-out") or similar.
-			// We treat anything that starts with "logged-in" as a valid session.
-			const s = replyToString(reply);
-			if (s === null) return null;
-			if (s.toLowerCase().startsWith("logged-in")) {
-				// Return a sentinel; Superset currently uses the presence of the
-				// token, not its value, as the auth signal.
-				return "wsh:claude:logged-in";
-			}
-			return null;
-		}) satisfies HookHandler<"auth:getToken">,
 
 		"config:get": (async (args, _next) => {
 			const reply = await transport.command(["ENV", "GET", args.key]);

@@ -83,9 +83,9 @@ describe("plugin loader", () => {
 		expect(result.loaded).toHaveLength(1);
 		expect(result.loaded[0].name).toBe("sample-good-plugin");
 		expect(result.loaded[0].version).toBe("0.0.1");
-		expect(registry.chainLength("auth:getToken")).toBe(1);
+		expect(registry.chainLength("config:get")).toBe(1);
 		expect(registry.chainLength("worktree:list")).toBe(1);
-		expect(registry.describeChain("auth:getToken")).toEqual([
+		expect(registry.describeChain("config:get")).toEqual([
 			"sample-good-plugin",
 		]);
 	});
@@ -96,10 +96,10 @@ describe("plugin loader", () => {
 			"@pepr-ai/sample-good-plugin": "*",
 		});
 
-		registry.setDefault("auth:getToken", async () => "default-token");
+		registry.setDefault("config:get", async () => "default-token");
 		await loadPluginsFromDir(pluginsDir, registry);
 
-		const token = await registry.dispatch("auth:getToken", {});
+		const token = await registry.dispatch("config:get", { repoPath: "/r", key: "k" });
 		expect(token).toBe("token-from-plugin");
 	});
 

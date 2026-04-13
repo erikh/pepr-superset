@@ -39,14 +39,8 @@ export function registerBuiltInDefaults(registry: HookRegistry): void {
 		await g.clone(url, targetPath);
 	});
 
-	// Auth: sign-in has no local default (plugin required); getToken returns
-	// null by default so callers fall back to their own stored-token path.
-	registry.setDefault("auth:signIn", async () => {
-		throw new Error(
-			"auth:signIn has no default implementation; a plugin must handle it.",
-		);
-	});
-	registry.setDefault("auth:getToken", async () => null);
+	// NOTE: Superset's platform auth layer is not exposed to plugins. See
+	// PEPR.md for the rationale. Do not register `auth:*` defaults here.
 
 	// PTY: structural support only. Plugins that want to intercept PTY must
 	// fully implement pty:spawn and return a handle that satisfies PtyHandle.

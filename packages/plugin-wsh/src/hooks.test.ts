@@ -152,32 +152,9 @@ describe("wsh plugin hooks", () => {
 		]);
 	});
 
-	test("auth:signIn returns the bulk reply as url", async () => {
-		transport.setHandler(() => ({
-			kind: "bulk",
-			value: "https://claude.ai/login/abc123",
-		}));
-		const hooks = buildHooks(transport);
-		const result = await hooks["auth:signIn"]({ provider: "claude" }, unreachableNext);
-		expect(result).toEqual({ url: "https://claude.ai/login/abc123" });
-		expect(argStrings(transport.commands)).toEqual([["CLAUDE", "LOGIN"]]);
-	});
-
-	test("auth:getToken returns sentinel on logged-in, null otherwise", async () => {
-		transport.setHandler(() => ({ kind: "bulk", value: "logged-in as user@example.com" }));
-		let hooks = buildHooks(transport);
-		expect(await hooks["auth:getToken"]({}, unreachableNext)).toBe(
-			"wsh:claude:logged-in",
-		);
-
-		transport.setHandler(() => ({ kind: "bulk", value: "logged-out" }));
-		hooks = buildHooks(transport);
-		expect(await hooks["auth:getToken"]({}, unreachableNext)).toBeNull();
-
-		transport.setHandler(() => ({ kind: "error", value: "ERR not ready" }));
-		hooks = buildHooks(transport);
-		expect(await hooks["auth:getToken"]({}, unreachableNext)).toBeNull();
-	});
+	// NOTE: auth:signIn / auth:getToken hooks no longer exist — Superset's
+	// platform auth layer is out of plugin scope per PEPR.md. wsh's CLAUDE
+	// LOGIN / CLAUDE STATUS verbs are not exercised through this plugin.
 
 	test("config:get maps to ENV GET and returns bulk value", async () => {
 		transport.setHandler(() => ({ kind: "bulk", value: "value-from-env" }));

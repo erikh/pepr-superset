@@ -47,11 +47,12 @@ const plugin: SupersetPlugin = {
 		api.registerHook("worktree:remove", hooks["worktree:remove"]);
 		api.registerHook("worktree:list", hooks["worktree:list"]);
 		api.registerHook("repo:clone", hooks["repo:clone"]);
-		api.registerHook("auth:signIn", hooks["auth:signIn"]);
-		api.registerHook("auth:getToken", hooks["auth:getToken"]);
 		api.registerHook("config:get", hooks["config:get"]);
 		api.registerHook("config:set", hooks["config:set"]);
 		api.registerHook("pty:spawn", hooks["pty:spawn"]);
+		// NOTE: auth:signIn / auth:getToken are not plugin-replaceable; see
+		// PEPR.md. wsh's CLAUDE LOGIN / CLAUDE STATUS verbs are not wired
+		// through the plugin API.
 	},
 };
 

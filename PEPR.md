@@ -1,0 +1,74 @@
+# pepr-ai fork conventions
+
+Conventions that apply only to the `pepr-ai/superset` fork, not to upstream
+`superset-sh/superset`. Everything in this file is layered on top of the
+upstream AGENTS.md; upstream rules still apply.
+
+## Plugin system (`packages/plugin-api`, `apps/desktop/src/main/lib/plugins`)
+
+The fork ships a plugin system that lets npm packages intercept a curated
+set of functions via middleware-style chain hooks. See the plugin-api
+package for the full hook list.
+
+### Superset's auth layer is off-limits to plugins
+
+**Do not add hooks that intercept, replace, impersonate, or mutate
+Superset's platform auth layer.** This includes anything that would let a
+plugin take over:
+
+- the OAuth sign-in flow (`apps/desktop/src/lib/trpc/routers/auth/` —
+  `signIn`, `onTokenChanged`, `persistToken`, deep-link / localhost
+  callback handlers)
+- token storage (`TOKEN_FILE = ~/.superset/auth-token.enc` and its
+  encrypted write path)
+- token retrieval as used by the trusted parts of the app
+  (`getStoredToken`, `loadToken`)
+- device identity (`getDeviceInfo`, `getHashedDeviceId`)
+- anything else under the `auth/` router
+
+Superset's auth layer is covered by commercial license provisions in the
+upstream project's license. Plugins may run inside the app, but replacing
+that layer would route users' platform credentials through third-party
+code, which the license does not permit.
+
+**What plugins CAN do.** Plugins can leverage the existing auth state
+through read-only APIs the host may provide (e.g. "is the user signed in?",
+"what's the org id?"). They can make authenticated calls to Superset's
+backend using the token the host already holds, via a host-provided
+accessor — not by re-implementing sign-in or intercepting token writes.
+If a new read-only capability is needed, add it to `PluginAPI` as a
+method, not as a chain hook.
+
+**What plugins CANNOT do.** Register chain handlers for `auth:*` hooks
+(they don't exist in the API), replace `loadToken`/`saveToken`, monkey-
+patch the auth router, wrap the OAuth redirect, or store their own copy
+of the platform token.
+
+**Concrete rules for contributors:**
+
+1. Do not add `auth:*` entries to `SupersetHooks` in
+   `packages/plugin-api/src/index.ts`.
+2. Do not add default registrations for `auth:*` in
+   `apps/desktop/src/main/lib/plugins/defaults.ts`.
+3. Do not route calls to functions in
+   `apps/desktop/src/lib/trpc/routers/auth/` or its `utils/auth-functions.ts`
+   through the plugin registry.
+4. If you add a read-only accessor to `PluginAPI` for the auth state, the
+   accessor must go directly to `loadToken()`, must not be interceptable
+   by plugins, and must be clearly documented as read-only.
+
+The wsh plugin (`packages/plugin-wsh`) maps worktree, repo, and config
+hooks to wsh verbs. wsh has `CLAUDE LOGIN` / `CLAUDE STATUS` verbs for
+driving the `claude` CLI's device-code flow on a remote host — this is
+Claude-CLI auth, not Superset platform auth, and it is **intentionally
+not wired through the plugin API** in this iteration. If it's ever added,
+it belongs under a new namespace like `agent:claudeLogin`, never
+`auth:*`.
+
+## Rebase discipline
+
+All fork changes are rebased on top of `upstream/main` on every Monday
+sync. Minimize touching upstream files; prefer adding new files under
+fork-owned paths (`packages/plugin-*`, `apps/desktop/src/main/lib/plugins`,
+etc.) and keep upstream-file edits small and contained. See
+`.github/workflows/sync-upstream.yml` for the rebase flow.

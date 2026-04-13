@@ -3,6 +3,12 @@ on:
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
+    inputs:
+      force_release:
+        description: "Build and release even if nothing was rebased"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: sync-upstream
@@ -14,6 +20,11 @@ jobs:
     permissions:
       contents: write
       actions: write
+    outputs:
+      should_release: ${{ steps.decide.outputs.should_release }}
+      new_sha: ${{ steps.newsha.outputs.sha }}
+      upstream_version: ${{ steps.version.outputs.ver }}
+      target_sha: ${{ steps.find.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,24 +66,31 @@ jobs:
           echo "Selected upstream commit: $found"
           echo "sha=$found" >> "$GITHUB_OUTPUT"
 
-      - name: Decide whether to rebase
+      - name: Decide whether to rebase and release
         id: decide
+        env:
+          FORCE: ${{ inputs.force_release }}
         run: |
           target=${{ steps.find.outputs.sha }}
           current=$(git merge-base HEAD upstream/main)
+          rebase_needed=false
           if [ "$current" = "$target" ]; then
-            echo "Already at $target; nothing to do."
-            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "Already at $target"
           elif git merge-base --is-ancestor "$current" "$target"; then
             echo "Advancing $current → $target"
-            echo "needed=true" >> "$GITHUB_OUTPUT"
+            rebase_needed=true
           else
-            echo "Target $target is not newer than $current; not rebasing."
-            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "Target $target is not newer than $current; not rebasing"
+          fi
+          echo "rebase=$rebase_needed" >> "$GITHUB_OUTPUT"
+          if [ "$rebase_needed" = "true" ] || [ "$FORCE" = "true" ]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Rebase onto target
-        if: steps.decide.outputs.needed == 'true'
+        if: steps.decide.outputs.rebase == 'true'
         run: |
           git rebase ${{ steps.find.outputs.sha }} || {
             echo "::error::Rebase conflict — manual intervention required."
@@ -81,8 +99,20 @@ jobs:
           }
 
       - name: Push
-        if: steps.decide.outputs.needed == 'true'
+        if: steps.decide.outputs.rebase == 'true'
         run: git push --force-with-lease origin HEAD
+
+      - name: Read upstream version
+        if: steps.decide.outputs.should_release == 'true'
+        id: version
+        run: |
+          ver=$(jq -r '.version' apps/desktop/package.json)
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Capture new HEAD
+        if: steps.decide.outputs.should_release == 'true'
+        id: newsha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Re-disable upstream workflows
         if: always()
@@ -90,7 +120,71 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh api "repos/${{ github.repository }}/actions/workflows" --paginate \
-            --jq '.workflows[] | select(.path != ".github/workflows/sync-upstream.yml" and .path != ".github/workflows/fork-build.yml") | .id' \
+            --jq '.workflows[] | select(.path != ".github/workflows/sync-upstream.yml" and .path != ".github/workflows/fork-build.yml" and .path != ".github/workflows/build-matrix.yml") | .id' \
           | while read id; do
               gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$id/disable" || true
             done
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.should_release == 'true'
+    uses: ./.github/workflows/build-matrix.yml
+    with:
+      ref: ${{ needs.sync.outputs.new_sha }}
+
+  release:
+    needs: [sync, build]
+    if: needs.sync.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.new_sha }}
+          fetch-depth: 1
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="${{ needs.sync.outputs.upstream_version }}"
+          date_utc=$(date -u +%Y-%m-%d)
+          tag="pepr-fork-v${ver}-${date_utc}"
+          title="Pepr fork v${ver} (${date_utc})"
+          target_sha="${{ needs.sync.outputs.new_sha }}"
+          upstream_sha="${{ needs.sync.outputs.target_sha }}"
+          notes="Weekly sync of pepr-ai/superset to upstream superset-sh/superset.
+
+          - Upstream commit: \`${upstream_sha}\`
+          - Fork commit: \`${target_sha}\`
+          - Built artifacts: Linux x86_64/aarch64 AppImage, macOS arm64/x86_64 DMG"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Deleting existing release $tag"
+            gh release delete "$tag" --yes --cleanup-tag
+          fi
+
+          shopt -s nullglob
+          files=(release-artifacts/superset-linux-x64/*.AppImage)
+          files+=(release-artifacts/superset-linux-arm64/*.AppImage)
+          files+=(release-artifacts/superset-macos-arm64/*.dmg)
+          files+=(release-artifacts/superset-macos-arm64/*.zip)
+          files+=(release-artifacts/superset-macos-x64/*.dmg)
+          files+=(release-artifacts/superset-macos-x64/*.zip)
+
+          echo "Creating release $tag with ${#files[@]} files:"
+          printf '  %s\n' "${files[@]}"
+
+          gh release create "$tag" \
+            --title "$title" \
+            --notes "$notes" \
+            --target "$target_sha" \
+            "${files[@]}"

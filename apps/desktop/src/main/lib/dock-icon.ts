@@ -69,11 +69,13 @@ const pickWorkspaceColor = (() => {
 })();
 
 /**
- * Returns true for prerelease versions like "0.0.53-canary".
+ * Returns true for prerelease versions whose identifiers include "canary"
+ * (e.g. "0.0.53-canary"). Other prerelease flavors like "1.5.1-pepr.20260413"
+ * are not canary builds.
  */
 function isCanaryBuild(): boolean {
 	const components = prerelease(app.getVersion());
-	return components !== null && components.length > 0;
+	return components !== null && components.includes("canary");
 }
 
 /**

@@ -6,6 +6,10 @@ on:
         required: false
         type: string
         default: ""
+      version:
+        required: false
+        type: string
+        default: ""
 
 jobs:
   build:
@@ -19,13 +23,17 @@ jobs:
             runner: ubuntu-latest
             arch_flag: --x64
             needs_linux_build_tools: false
-            pattern: apps/desktop/release/*.AppImage
+            pattern: |
+              apps/desktop/release/*.AppImage
+              apps/desktop/release/latest-linux.yml
             artifact: superset-linux-x64
           - display: Linux aarch64 (AppImage)
             runner: ubuntu-24.04-arm
             arch_flag: --arm64
             needs_linux_build_tools: true
-            pattern: apps/desktop/release/*.AppImage
+            pattern: |
+              apps/desktop/release/*.AppImage
+              apps/desktop/release/latest-linux.yml
             artifact: superset-linux-arm64
           - display: macOS arm64 (DMG)
             runner: macos-latest
@@ -34,6 +42,7 @@ jobs:
             pattern: |
               apps/desktop/release/*.dmg
               apps/desktop/release/*.zip
+              apps/desktop/release/latest-mac.yml
             artifact: superset-macos-arm64
           - display: macOS x86_64 (DMG)
             runner: macos-latest
@@ -42,6 +51,7 @@ jobs:
             pattern: |
               apps/desktop/release/*.dmg
               apps/desktop/release/*.zip
+              apps/desktop/release/latest-mac.yml
             artifact: superset-macos-x64
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +74,16 @@ jobs:
             rm -rf ~/.bun/install/cache || true
             install_once
           fi
+      - name: Override app version
+        if: inputs.version != ''
+        run: |
+          set -euo pipefail
+          v='${{ inputs.version }}'
+          echo "Overriding apps/desktop/package.json version to $v"
+          tmp=$(mktemp)
+          jq --arg v "$v" '.version = $v' apps/desktop/package.json > "$tmp"
+          mv "$tmp" apps/desktop/package.json
+          jq -r .version apps/desktop/package.json
       - name: Prebuild (generate icons, compile app, copy native modules, validate)
         working-directory: apps/desktop
         run: bun run prebuild

@@ -1,9 +1,9 @@
 import { EventEmitter } from "node:events";
+import { arch as osArch, platform as osPlatform } from "node:os";
 import { app, dialog } from "electron";
 import { autoUpdater } from "electron-updater";
 import { env } from "main/env.main";
 import { setSkipQuitConfirmation } from "main/index";
-import { prerelease } from "semver";
 import { AUTO_UPDATE_STATUS, type AutoUpdateStatus } from "shared/auto-update";
 import { PLATFORM } from "shared/constants";
 
@@ -29,27 +29,23 @@ async function clearCachedUpdate(reason: string): Promise<void> {
 
 const UPDATE_CHECK_INTERVAL_MS = 1000 * 60 * 60 * 4; // 4 hours
 
-/**
- * Detect if this is a prerelease build from app version using semver.
- * Versions like "0.0.53-canary" have prerelease component ["canary"].
- * Stable versions like "0.0.53" have no prerelease component.
- */
-function isPrereleaseBuild(): boolean {
-	const version = app.getVersion();
-	const prereleaseComponents = prerelease(version);
-	return prereleaseComponents !== null && prereleaseComponents.length > 0;
+// Each platform+arch has its own rolling release tag on pepr-ai/superset.
+// Partitioning releases per-arch avoids electron-builder's fixed latest-*.yml
+// filename clobbering when multiple arches share one release.
+function getFeedUrlForTarget(): string | null {
+	const base = "https://github.com/pepr-ai/superset/releases/download";
+	const p = osPlatform();
+	const a = osArch();
+	if (p === "darwin" && a === "arm64") return `${base}/pepr-macos-arm64-latest`;
+	if (p === "darwin" && a === "x64") return `${base}/pepr-macos-x64-latest`;
+	if (p === "linux" && a === "x64") return `${base}/pepr-linux-x64-latest`;
+	if (p === "linux" && a === "arm64") return `${base}/pepr-linux-arm64-latest`;
+	return null;
 }
 
-const IS_PRERELEASE = isPrereleaseBuild();
-const IS_AUTO_UPDATE_PLATFORM = PLATFORM.IS_MAC || PLATFORM.IS_LINUX;
-
-// Use explicit feed URLs to ensure we always fetch platform-specific manifests
-// (for example latest-mac.yml and latest-linux.yml) from the correct release.
-// - Stable: fetches from /releases/latest/download/ (latest non-prerelease)
-// - Canary: fetches from /releases/download/desktop-canary/ (rolling canary tag)
-const UPDATE_FEED_URL = IS_PRERELEASE
-	? "https://github.com/superset-sh/superset/releases/download/desktop-canary"
-	: "https://github.com/superset-sh/superset/releases/latest/download";
+const UPDATE_FEED_URL = getFeedUrlForTarget();
+const IS_AUTO_UPDATE_PLATFORM =
+	(PLATFORM.IS_MAC || PLATFORM.IS_LINUX) && UPDATE_FEED_URL !== null;
 
 export interface AutoUpdateStatusEvent {
 	status: AutoUpdateStatus;
@@ -223,22 +219,24 @@ export function setupAutoUpdater(): void {
 		return;
 	}
 
+	if (UPDATE_FEED_URL === null) {
+		console.info(
+			`[auto-updater] No feed URL for platform=${osPlatform()} arch=${osArch()}; auto-update disabled.`,
+		);
+		return;
+	}
+
 	autoUpdater.autoDownload = true;
 	autoUpdater.autoInstallOnAppQuit = true;
 	autoUpdater.disableDifferentialDownload = true;
 
-	// Allow downgrade for prerelease builds so users can switch back to stable
-	autoUpdater.allowDowngrade = IS_PRERELEASE;
-
-	// Use generic provider with explicit feed URL so electron-updater can request
-	// the correct manifest for the current platform from GitHub release assets.
 	autoUpdater.setFeedURL({
 		provider: "generic",
 		url: UPDATE_FEED_URL,
 	});
 
 	console.info(
-		`[auto-updater] Initialized: version=${app.getVersion()}, channel=${IS_PRERELEASE ? "canary" : "stable"}, feedURL=${UPDATE_FEED_URL}`,
+		`[auto-updater] Initialized: version=${app.getVersion()}, platform=${osPlatform()}, arch=${osArch()}, feedURL=${UPDATE_FEED_URL}`,
 	);
 
 	autoUpdater.on("error", (error) => {

@@ -23,7 +23,8 @@ jobs:
     outputs:
       should_release: ${{ steps.decide.outputs.should_release }}
       new_sha: ${{ steps.newsha.outputs.sha }}
-      upstream_version: ${{ steps.version.outputs.ver }}
+      upstream_version: ${{ steps.version.outputs.upstream_ver }}
+      pepr_version: ${{ steps.version.outputs.pepr_ver }}
       target_sha: ${{ steps.find.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -102,12 +103,19 @@ jobs:
         if: steps.decide.outputs.rebase == 'true'
         run: git push --force-with-lease origin HEAD
 
-      - name: Read upstream version
+      - name: Compute upstream and pepr versions
         if: steps.decide.outputs.should_release == 'true'
         id: version
         run: |
-          ver=$(jq -r '.version' apps/desktop/package.json)
-          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          upstream_ver=$(jq -r '.version' apps/desktop/package.json)
+          mmp=${upstream_ver%%-*}
+          IFS=. read -r maj min pat <<< "$mmp"
+          pepr_ver="${maj}.${min}.$((pat + 1))-pepr.$(date -u +%Y%m%d)"
+          echo "upstream_ver=$upstream_ver" >> "$GITHUB_OUTPUT"
+          echo "pepr_ver=$pepr_ver" >> "$GITHUB_OUTPUT"
+          echo "upstream version: $upstream_ver"
+          echo "pepr version:     $pepr_ver"
 
       - name: Capture new HEAD
         if: steps.decide.outputs.should_release == 'true'
@@ -131,6 +139,7 @@ jobs:
     uses: ./.github/workflows/build-matrix.yml
     with:
       ref: ${{ needs.sync.outputs.new_sha }}
+      version: ${{ needs.sync.outputs.pepr_version }}
 
   release:
     needs: [sync, build]
@@ -138,53 +147,65 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: pepr-linux-x64-latest
+            artifact: superset-linux-x64
+            title_suffix: Linux x86_64
+          - tag: pepr-linux-arm64-latest
+            artifact: superset-linux-arm64
+            title_suffix: Linux aarch64
+          - tag: pepr-macos-arm64-latest
+            artifact: superset-macos-arm64
+            title_suffix: macOS arm64
+          - tag: pepr-macos-x64-latest
+            artifact: superset-macos-x64
+            title_suffix: macOS x86_64
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.sync.outputs.new_sha }}
           fetch-depth: 1
 
-      - name: Download artifacts
+      - name: Download artifact
         uses: actions/download-artifact@v4
         with:
-          path: release-artifacts
+          name: ${{ matrix.artifact }}
+          path: release-files
 
-      - name: Create release
+      - name: Create rolling release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          ver="${{ needs.sync.outputs.upstream_version }}"
+          ver="${{ needs.sync.outputs.pepr_version }}"
           date_utc=$(date -u +%Y-%m-%d)
-          tag="pepr-fork-v${ver}-${date_utc}"
-          title="Pepr fork v${ver} (${date_utc})"
+          tag="${{ matrix.tag }}"
+          title="Pepr ${{ matrix.title_suffix }} v${ver} (${date_utc})"
           target_sha="${{ needs.sync.outputs.new_sha }}"
           upstream_sha="${{ needs.sync.outputs.target_sha }}"
-          notes="Weekly sync of pepr-ai/superset to upstream superset-sh/superset.
+          notes="Rolling release for ${{ matrix.title_suffix }}. Replaced on every successful sync.
 
+          - Version: \`${ver}\`
           - Upstream commit: \`${upstream_sha}\`
           - Fork commit: \`${target_sha}\`
-          - Built artifacts: Linux x86_64/aarch64 AppImage, macOS arm64/x86_64 DMG"
 
-          if gh release view "$tag" >/dev/null 2>&1; then
+          This tag is used by the app's auto-updater. For historical versions, inspect previous workflow runs."
+
+          echo "Files in release-files/:"
+          ls -la release-files/
+
+          if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             echo "Deleting existing release $tag"
-            gh release delete "$tag" --yes --cleanup-tag
+            gh release delete "$tag" --yes --cleanup-tag --repo "${{ github.repository }}"
           fi
 
-          shopt -s nullglob
-          files=(release-artifacts/superset-linux-x64/*.AppImage)
-          files+=(release-artifacts/superset-linux-arm64/*.AppImage)
-          files+=(release-artifacts/superset-macos-arm64/*.dmg)
-          files+=(release-artifacts/superset-macos-arm64/*.zip)
-          files+=(release-artifacts/superset-macos-x64/*.dmg)
-          files+=(release-artifacts/superset-macos-x64/*.zip)
-
-          echo "Creating release $tag with ${#files[@]} files:"
-          printf '  %s\n' "${files[@]}"
-
           gh release create "$tag" \
+            --repo "${{ github.repository }}" \
             --title "$title" \
             --notes "$notes" \
             --target "$target_sha" \
-            "${files[@]}"
+            release-files/*

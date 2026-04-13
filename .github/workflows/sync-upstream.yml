@@ -133,6 +133,30 @@ jobs:
               gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$id/disable" || true
             done
 
+      - name: Prune releases older than 30 days
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          threshold=$(date -u -d '30 days ago' --iso-8601=seconds)
+          echo "Pruning releases created before $threshold (excluding pepr-*-latest rolling tags)"
+          stale=$(gh api --paginate "repos/${{ github.repository }}/releases" \
+            --jq ".[] | select(.created_at < \"$threshold\") | select(.tag_name | test(\"^pepr-.*-latest$\") | not) | .tag_name")
+          if [ -z "$stale" ]; then
+            echo "Nothing to prune."
+            exit 0
+          fi
+          echo "Stale releases:"
+          printf '  %s\n' $stale
+          while read -r tag; do
+            [ -z "$tag" ] && continue
+            echo "Deleting $tag..."
+            gh release delete "$tag" --yes --cleanup-tag --repo "${{ github.repository }}" \
+              || echo "::warning::Failed to delete $tag"
+          done <<< "$stale"
+
   build:
     needs: sync
     if: needs.sync.outputs.should_release == 'true'

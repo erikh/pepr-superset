@@ -28,23 +28,14 @@ jobs:
         run: |
           sha="${{ steps.upstream.outputs.sha }}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          required='["Sherif","Lint","Test","Typecheck","Build"]'
-          runs=$(gh api "repos/superset-sh/superset/commits/$sha/check-runs" --paginate)
-          report=$(echo "$runs" | jq --argjson req "$required" '[.check_runs[] | select(.name as $n | $req | index($n)) | {name, status, conclusion}]')
-          echo "Required check states:"
-          echo "$report" | jq .
-          failing=$(echo "$report" | jq '[.[] | select(.conclusion != "success")] | length')
-          have=$(echo "$report" | jq 'length')
-          want=$(echo "$required" | jq 'length')
-          if [ "$have" != "$want" ]; then
-            echo "::warning::Only $have/$want required upstream checks present on $sha; refusing to build."
-            echo "proceed=false" >> "$GITHUB_OUTPUT"
-          elif [ "$failing" != "0" ]; then
-            echo "::warning::$failing/$want required upstream checks not successful on $sha; refusing to build."
-            echo "proceed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "All $want required upstream checks green on $sha — proceeding."
+          ci=$(gh api "repos/superset-sh/superset/actions/runs?head_sha=$sha&per_page=100" \
+            --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")] | sort_by(.updated_at) | last | "\(.status // "none") \(.conclusion // "none")"')
+          echo "Upstream $sha: ci=$ci"
+          if [ "$ci" = "completed success" ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Upstream $sha CI is '$ci'; refusing to build."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
           fi
 
   build:

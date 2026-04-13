@@ -30,41 +30,67 @@ jobs:
           git remote add upstream https://github.com/superset-sh/superset.git
           git fetch upstream main
 
-      - name: Check upstream CI status
-        id: check
+      - name: Find latest upstream commit with green CI
+        id: find
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          sha=$(git rev-parse upstream/main)
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-
-          runs=$(gh api "repos/superset-sh/superset/commits/$sha/check-runs" --paginate)
-          total=$(echo "$runs" | jq '[.check_runs[]] | length')
-          if [ "$total" = "0" ]; then
-            echo "No upstream checks yet for $sha — skipping."
-            echo "proceed=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          set -euo pipefail
+          found=""
+          for i in $(seq 0 100); do
+            candidate=$(git rev-parse "upstream/main~$i" 2>/dev/null || true)
+            [ -z "$candidate" ] && break
+            ci=$(gh api "repos/superset-sh/superset/actions/runs?head_sha=$candidate&per_page=100" \
+              --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")] | sort_by(.updated_at) | last | "\(.status // "none") \(.conclusion // "none")"')
+            echo "  upstream/main~$i ($candidate): ci=$ci"
+            if [ "$ci" = "completed success" ]; then
+              found=$candidate
+              break
+            fi
+          done
+          if [ -z "$found" ]; then
+            echo "::error::No upstream commit with green CI found in the last 100 commits"
+            exit 1
           fi
+          echo "Selected upstream commit: $found"
+          echo "sha=$found" >> "$GITHUB_OUTPUT"
 
-          bad=$(echo "$runs" | jq '[.check_runs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")] | length')
-          if [ "$bad" != "0" ]; then
-            echo "Upstream CI not fully green for $sha ($bad non-passing checks) — skipping."
-            echo "proceed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "Upstream $sha is green — proceeding."
-          echo "proceed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Rebase onto upstream
-        if: steps.check.outputs.proceed == 'true'
+      - name: Decide whether to rebase
+        id: decide
         run: |
-          git rebase upstream/main || {
+          target=${{ steps.find.outputs.sha }}
+          current=$(git merge-base HEAD upstream/main)
+          if [ "$current" = "$target" ]; then
+            echo "Already at $target; nothing to do."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          elif git merge-base --is-ancestor "$current" "$target"; then
+            echo "Advancing $current → $target"
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Target $target is not newer than $current; not rebasing."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Rebase onto target
+        if: steps.decide.outputs.needed == 'true'
+        run: |
+          git rebase ${{ steps.find.outputs.sha }} || {
             echo "::error::Rebase conflict — manual intervention required."
             git rebase --abort
             exit 1
           }
 
       - name: Push
-        if: steps.check.outputs.proceed == 'true'
+        if: steps.decide.outputs.needed == 'true'
         run: git push --force-with-lease origin HEAD
+
+      - name: Re-disable upstream workflows
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/workflows" --paginate \
+            --jq '.workflows[] | select(.path != ".github/workflows/sync-upstream.yml" and .path != ".github/workflows/fork-build.yml") | .id' \
+          | while read id; do
+              gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$id/disable" || true
+            done

@@ -57,13 +57,15 @@ of the platform token.
    accessor must go directly to `loadToken()`, must not be interceptable
    by plugins, and must be clearly documented as read-only.
 
-The wsh plugin (`packages/plugin-wsh`) maps worktree, repo, and config
-hooks to wsh verbs. wsh has `CLAUDE LOGIN` / `CLAUDE STATUS` verbs for
-driving the `claude` CLI's device-code flow on a remote host — this is
-Claude-CLI auth, not Superset platform auth, and it is **intentionally
-not wired through the plugin API** in this iteration. If it's ever added,
-it belongs under a new namespace like `agent:claudeLogin`, never
-`auth:*`.
+The wsh plugin lives in its own repository at
+[pepr-ai/superset-plugin-wsh](https://github.com/pepr-ai/superset-plugin-wsh)
+and is published as `@pepr-ai/superset-plugin-wsh` on npm. It maps
+worktree, repo, and config hooks to wsh RESP2 verbs. wsh has
+`CLAUDE LOGIN` / `CLAUDE STATUS` verbs for driving the `claude` CLI's
+device-code flow on a remote host — this is Claude-CLI auth, not
+Superset platform auth, and it is **intentionally not wired through the
+plugin API** in this iteration. If it's ever added, it belongs under a
+new namespace like `agent:claudeLogin`, never `auth:*`.
 
 ## Rebase discipline
 

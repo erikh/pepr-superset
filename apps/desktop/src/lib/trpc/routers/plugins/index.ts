@@ -1,6 +1,5 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
-	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -10,10 +9,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { z } from "zod";
-import { getPluginsDir } from "main/lib/plugins/loader";
 import { getLoadResult } from "main/lib/plugins/init";
+import { getPluginsDir } from "main/lib/plugins/loader";
+import { z } from "zod";
 import { publicProcedure, router } from "../..";
+import { getProcessEnvWithShellPath } from "../workspaces/utils/shell-env";
 
 interface PluginsManifest {
 	name: string;
@@ -52,95 +52,100 @@ function readManifest(dir: string): PluginsManifest {
 	};
 }
 
-/**
- * Resolve a GitHub token from the local environment so the plugin
- * installer can reach private org repos (e.g. pepr-ai/* over git).
- *
- * Precedence (same as `gh` CLI):
- *   1. $GH_TOKEN
- *   2. $GITHUB_TOKEN
- *   3. `gh auth token` (the user's locally-stored gh CLI auth)
- *
- * Returns null if none of the above yield a token. Callers should
- * treat that as "no auth available" and proceed anyway — public
- * installs still work.
- */
-function resolveGithubToken(): string | null {
-	const envToken = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
-	if (typeof envToken === "string" && envToken.length > 0) {
-		return envToken;
-	}
-	try {
-		const result = spawnSync("gh", ["auth", "token"], {
-			encoding: "utf8",
-			timeout: 3000,
-		});
-		if (result.status === 0) {
-			const stdout = result.stdout.trim();
-			if (stdout.length > 0) return stdout;
-		}
-	} catch {
-		// gh not installed, or any other error
-	}
-	return null;
+function writeManifest(dir: string, manifest: PluginsManifest): void {
+	const manifestPath = join(dir, "package.json");
+	writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+interface ParsedGithubSpec {
+	owner: string;
+	repo: string;
+	ref: string | null;
 }
 
 /**
- * Create a one-shot GIT_ASKPASS script that echoes the username
- * `x-access-token` and the resolved token as password. Git calls the
- * script with the prompt text as its only argument; we pattern-match
- * on the prompt to decide which field to return.
- *
- * Returns the directory containing the script (caller deletes on
- * completion) and the absolute path to the script file.
+ * Parse a `github:owner/repo[#ref]` (or bare `owner/repo[#ref]`) spec.
+ * Returns null for npm names, scoped packages, file: paths, etc., so
+ * those fall through to the normal `bun add` path.
  */
-function createGitAskpassScript(token: string): {
-	dir: string;
-	scriptPath: string;
-} {
-	const dir = mkdtempSync(join(tmpdir(), "superset-plugin-auth-"));
-	const scriptPath = join(dir, "askpass.sh");
-	const script =
-		"#!/bin/sh\n" +
-		'case "$1" in\n' +
-		'  Username*) printf "x-access-token\\n" ;;\n' +
-		'  Password*) printf "%s\\n" "$SUPERSET_PLUGIN_GIT_TOKEN" ;;\n' +
-		"  *) exit 1 ;;\n" +
-		"esac\n";
-	writeFileSync(scriptPath, script);
-	chmodSync(scriptPath, 0o700);
-	return { dir, scriptPath };
+function parseGithubSpec(spec: string): ParsedGithubSpec | null {
+	const stripped = spec.startsWith("github:")
+		? spec.slice("github:".length)
+		: spec;
+	const match =
+		/^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9._-]+?)(?:#(.+))?$/.exec(
+			stripped,
+		);
+	if (match === null) return null;
+	const [, owner, repo, ref] = match;
+	return { owner, repo, ref: ref ?? null };
 }
 
-function runPackageManager(
+function formatGithubSpec(spec: ParsedGithubSpec): string {
+	const base = `github:${spec.owner}/${spec.repo}`;
+	return spec.ref !== null ? `${base}#${spec.ref}` : base;
+}
+
+/**
+ * Resolve a GitHub token from the user's interactive shell environment.
+ * GUI launches (Finder/Dock on macOS, .desktop launcher on Linux) get a
+ * minimal env that excludes shell exports, so we go through
+ * getProcessEnvWithShellPath() which merges the captured shell snapshot
+ * with process.env. GITHUB_TOKEN wins over GH_TOKEN.
+ */
+async function resolveGithubToken(
+	env?: Record<string, string>,
+): Promise<string | null> {
+	const resolved = env ?? (await getProcessEnvWithShellPath());
+	const token = resolved.GITHUB_TOKEN ?? resolved.GH_TOKEN;
+	return typeof token === "string" && token.length > 0 ? token : null;
+}
+
+/**
+ * Download the source tarball for a github spec via the GitHub REST
+ * API. Authenticated when a token is available so private org repos
+ * resolve. Returns the tarball path inside a fresh temp directory; the
+ * caller deletes that directory.
+ */
+async function downloadGithubTarball(
+	spec: ParsedGithubSpec,
+	token: string | null,
+): Promise<{ tempDir: string; tarballPath: string }> {
+	// GitHub's tarball endpoint serves the default branch when no ref
+	// path segment is provided. It does NOT recognize the literal
+	// "HEAD", so omit the segment entirely instead of substituting one.
+	const base = `https://api.github.com/repos/${encodeURIComponent(spec.owner)}/${encodeURIComponent(spec.repo)}/tarball`;
+	const url =
+		spec.ref !== null ? `${base}/${encodeURIComponent(spec.ref)}` : base;
+	const headers: Record<string, string> = {
+		Accept: "application/vnd.github+json",
+		"User-Agent": "superset-plugin-installer",
+		"X-GitHub-Api-Version": "2022-11-28",
+	};
+	if (token !== null) {
+		headers.Authorization = `Bearer ${token}`;
+	}
+
+	const response = await fetch(url, { headers, redirect: "follow" });
+	if (!response.ok) {
+		throw new Error(
+			`GitHub tarball download failed for ${formatGithubSpec(spec)}: ${response.status} ${response.statusText}`,
+		);
+	}
+
+	const buffer = Buffer.from(await response.arrayBuffer());
+	const tempDir = mkdtempSync(join(tmpdir(), "superset-plugin-tarball-"));
+	const tarballPath = join(tempDir, `${spec.owner}-${spec.repo}.tar.gz`);
+	writeFileSync(tarballPath, buffer);
+	return { tempDir, tarballPath };
+}
+
+async function runPackageManager(
 	args: string[],
 	cwd: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
+	const env = await getProcessEnvWithShellPath();
 	return new Promise((resolve) => {
-		const token = resolveGithubToken();
-		let askpassDir: string | null = null;
-		const env: NodeJS.ProcessEnv = { ...process.env };
-
-		if (token !== null) {
-			const { dir, scriptPath } = createGitAskpassScript(token);
-			askpassDir = dir;
-			env.GIT_ASKPASS = scriptPath;
-			env.GIT_TERMINAL_PROMPT = "0";
-			env.SUPERSET_PLUGIN_GIT_TOKEN = token;
-		}
-
-		const cleanup = () => {
-			if (askpassDir !== null) {
-				try {
-					rmSync(askpassDir, { recursive: true, force: true });
-				} catch {
-					// best-effort cleanup
-				}
-				askpassDir = null;
-			}
-		};
-
-		// Prefer `bun` if available; fall back to `npm` (not yet wired).
 		const child = spawn("bun", args, {
 			cwd,
 			env,
@@ -155,14 +160,86 @@ function runPackageManager(
 			stderr += chunk.toString("utf8");
 		});
 		child.on("error", (error) => {
-			cleanup();
 			resolve({ code: -1, stdout, stderr: `${stderr}${error.message}` });
 		});
 		child.on("exit", (code) => {
-			cleanup();
 			resolve({ code: code ?? -1, stdout, stderr });
 		});
 	});
+}
+
+/**
+ * After `bun add <tarballPath>` we want package.json to record the
+ * github source rather than the temp `file:/tmp/...` path bun writes,
+ * so the manifest survives tarball cleanup and the UI shows something
+ * meaningful. The loader uses require.resolve() against node_modules
+ * and never re-resolves the spec, so this rewrite is safe.
+ */
+function detectAddedPackage(
+	beforeDeps: Record<string, string>,
+	afterDeps: Record<string, string>,
+): string | null {
+	for (const name of Object.keys(afterDeps)) {
+		if (!(name in beforeDeps)) return name;
+	}
+	for (const name of Object.keys(afterDeps)) {
+		if (afterDeps[name] !== beforeDeps[name]) return name;
+	}
+	return null;
+}
+
+async function installFromGithub(
+	dir: string,
+	spec: ParsedGithubSpec,
+): Promise<{
+	success: boolean;
+	restartRequired: boolean;
+	error: string | null;
+}> {
+	const env = await getProcessEnvWithShellPath();
+	const token = await resolveGithubToken(env);
+
+	let tempDir: string | null = null;
+	try {
+		const downloaded = await downloadGithubTarball(spec, token);
+		tempDir = downloaded.tempDir;
+
+		const beforeDeps = readManifest(dir).dependencies;
+		const result = await runPackageManager(
+			["add", downloaded.tarballPath],
+			dir,
+		);
+		if (result.code !== 0) {
+			return {
+				success: false,
+				restartRequired: false,
+				error: result.stderr || result.stdout || `exit ${result.code}`,
+			};
+		}
+
+		const manifest = readManifest(dir);
+		const addedName = detectAddedPackage(beforeDeps, manifest.dependencies);
+		if (addedName !== null) {
+			manifest.dependencies[addedName] = formatGithubSpec(spec);
+			writeManifest(dir, manifest);
+		}
+
+		return { success: true, restartRequired: true, error: null };
+	} catch (error) {
+		return {
+			success: false,
+			restartRequired: false,
+			error: error instanceof Error ? error.message : String(error),
+		};
+	} finally {
+		if (tempDir !== null) {
+			try {
+				rmSync(tempDir, { recursive: true, force: true });
+			} catch {
+				// best-effort cleanup
+			}
+		}
+	}
 }
 
 export const createPluginsRouter = () => {
@@ -171,6 +248,7 @@ export const createPluginsRouter = () => {
 			const dir = ensurePluginsDir();
 			const manifest = readManifest(dir);
 			const loadResult = getLoadResult();
+			const githubAuthAvailable = (await resolveGithubToken()) !== null;
 
 			const declared = Object.entries(manifest.dependencies).map(
 				([name, version]) => ({
@@ -188,7 +266,7 @@ export const createPluginsRouter = () => {
 
 			return {
 				pluginsDir: dir,
-				githubAuthAvailable: resolveGithubToken() !== null,
+				githubAuthAvailable,
 				plugins: declared.map((entry) => {
 					const loaded = loadedByName.get(entry.name);
 					const failed = failedByName.get(entry.name);
@@ -212,6 +290,12 @@ export const createPluginsRouter = () => {
 			)
 			.mutation(async ({ input }) => {
 				const dir = ensurePluginsDir();
+
+				const githubSpec = parseGithubSpec(input.name);
+				if (githubSpec !== null) {
+					return installFromGithub(dir, githubSpec);
+				}
+
 				const spec =
 					input.version && input.version.length > 0
 						? `${input.name}@${input.version}`

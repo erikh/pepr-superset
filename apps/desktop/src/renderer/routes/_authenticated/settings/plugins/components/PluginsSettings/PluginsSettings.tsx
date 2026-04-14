@@ -151,14 +151,14 @@ export function PluginsSettings() {
 				<HiOutlineKey className="h-3.5 w-3.5" />
 				{githubAuthAvailable ? (
 					<span>
-						GitHub token detected — private repos can be installed via git
-						URLs (e.g. <code>github:org/repo</code>).
+						GitHub token detected — private repos can be installed via{" "}
+						<code>github:org/repo</code> specs.
 					</span>
 				) : (
 					<span>
-						No GitHub token in the environment. Set <code>GH_TOKEN</code> /
-						<code>GITHUB_TOKEN</code> or run <code>gh auth login</code> before
-						starting Superset to install from private repos.
+						No GitHub token in the environment. Export <code>GITHUB_TOKEN</code>{" "}
+						(or <code>GH_TOKEN</code>) from your shell before starting Superset
+						to install from private repos.
 					</span>
 				)}
 			</div>

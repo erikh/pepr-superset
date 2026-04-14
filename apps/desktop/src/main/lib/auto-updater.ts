@@ -6,6 +6,7 @@ import { env } from "main/env.main";
 import { setSkipQuitConfirmation } from "main/index";
 import { AUTO_UPDATE_STATUS, type AutoUpdateStatus } from "shared/auto-update";
 import { PLATFORM } from "shared/constants";
+import { getFeedUrlForTarget } from "./auto-updater-feed";
 
 // electron-updater's internal cache only self-invalidates when the remote
 // sha512 differs from cached metadata, so a corrupt cached download (e.g.
@@ -28,21 +29,6 @@ async function clearCachedUpdate(reason: string): Promise<void> {
 }
 
 const UPDATE_CHECK_INTERVAL_MS = 1000 * 60 * 60 * 4; // 4 hours
-
-// Each platform+arch has its own rolling release tag on pepr-ai/superset.
-// Partitioning releases per-arch avoids electron-builder's fixed latest-*.yml
-// filename clobbering when multiple arches share one release. Linux uses
-// the Linux ecosystem name `aarch64`; macOS uses Apple's `arm64`.
-function getFeedUrlForTarget(): string | null {
-	const base = "https://github.com/pepr-ai/superset/releases/download";
-	const p = osPlatform();
-	const a = osArch();
-	if (p === "darwin" && a === "arm64") return `${base}/pepr-macos-arm64-latest`;
-	if (p === "linux" && a === "x64") return `${base}/pepr-linux-x64-latest`;
-	if (p === "linux" && a === "arm64")
-		return `${base}/pepr-linux-aarch64-latest`;
-	return null;
-}
 
 const UPDATE_FEED_URL = getFeedUrlForTarget();
 const IS_AUTO_UPDATE_PLATFORM =

@@ -1,0 +1,75 @@
+name: Fork CI
+
+# Runs ONLY the tests that cover fork-owned code:
+#   - the auto-updater feed-url map (after dropping macOS x64)
+#   - the claude-assisted rebase shell script
+#   - the .github workflow and prompt structural invariants
+#
+# Upstream's ci.yml is disabled by sync-upstream.yml, so this workflow
+# exists to give fork changes a tight, fast signal without re-running the
+# full upstream test suite.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/fork-ci.yml"
+      - ".github/workflows/sync-upstream.yml"
+      - ".github/workflows/build-matrix.yml"
+      - ".github/workflows/fork-build.yml"
+      - ".github/prompts/rebase-conflicts.md"
+      - ".github/scripts/claude-rebase.sh"
+      - ".github/scripts/tests/**"
+      - "apps/desktop/src/main/lib/auto-updater.ts"
+      - "apps/desktop/src/main/lib/auto-updater-feed.ts"
+      - "apps/desktop/src/main/lib/auto-updater-feed.test.ts"
+      - "apps/desktop/src/main/lib/fork-workflows.test.ts"
+  pull_request:
+    paths:
+      - ".github/workflows/fork-ci.yml"
+      - ".github/workflows/sync-upstream.yml"
+      - ".github/workflows/build-matrix.yml"
+      - ".github/workflows/fork-build.yml"
+      - ".github/prompts/rebase-conflicts.md"
+      - ".github/scripts/claude-rebase.sh"
+      - ".github/scripts/tests/**"
+      - "apps/desktop/src/main/lib/auto-updater.ts"
+      - "apps/desktop/src/main/lib/auto-updater-feed.ts"
+      - "apps/desktop/src/main/lib/auto-updater-feed.test.ts"
+      - "apps/desktop/src/main/lib/fork-workflows.test.ts"
+  workflow_dispatch:
+
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  claude-rebase-script:
+    name: claude-rebase.sh shell tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure git
+        run: |
+          git config --global user.email "fork-ci@pepr-ai.invalid"
+          git config --global user.name "fork-ci"
+          git config --global commit.gpgsign false
+      - name: Run shell tests
+        run: bash .github/scripts/tests/claude-rebase.test.sh
+
+  desktop-fork-tests:
+    name: desktop fork unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Install root deps
+        run: bun install --frozen-lockfile
+      - name: Run fork-owned bun tests
+        working-directory: apps/desktop
+        run: |
+          bun test \
+            src/main/lib/auto-updater-feed.test.ts \
+            src/main/lib/fork-workflows.test.ts

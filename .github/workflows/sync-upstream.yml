@@ -99,117 +99,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           TARGET_SHA: ${{ steps.find.outputs.sha }}
-        run: |
-          set -uo pipefail
-
-          # Start the rebase. If it lands cleanly, we're done.
-          if git rebase "$TARGET_SHA"; then
-            echo "Rebase completed cleanly."
-            exit 0
-          fi
-
-          echo "::warning::Rebase hit conflicts — attempting Claude-assisted resolution."
-
-          if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-            echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not set; cannot auto-resolve conflicts."
-            git rebase --abort || true
-            exit 1
-          fi
-
-          prompt_file=".github/prompts/rebase-conflicts.md"
-          if [ ! -f "$prompt_file" ]; then
-            echo "::error::Missing $prompt_file"
-            git rebase --abort || true
-            exit 1
-          fi
-
-          # Each iteration handles one stopped commit: ask Claude to edit
-          # the conflicted files, verify no markers remain, stage, and
-          # continue. A commit may have nothing to apply after resolution
-          # (empty), in which case we skip it.
-          max_iters=40
-          for i in $(seq 1 "$max_iters"); do
-            conflicts=$(git diff --name-only --diff-filter=U || true)
-            if [ -z "$conflicts" ]; then
-              echo "No conflicts remain; rebase state = $( [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ] && echo in-progress || echo done )"
-              if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
-                # Empty commit or resolved but not continued; try to move on.
-                if ! git -c core.editor=true rebase --continue; then
-                  if git -c core.editor=true rebase --skip; then
-                    continue
-                  fi
-                  echo "::error::rebase --continue failed with no conflicts present"
-                  git rebase --abort || true
-                  exit 1
-                fi
-                if [ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]; then
-                  echo "Rebase complete after Claude resolution."
-                  exit 0
-                fi
-                continue
-              fi
-              echo "Rebase complete after Claude resolution."
-              exit 0
-            fi
-
-            echo "Iter $i: conflicted files:"
-            printf '  %s\n' $conflicts
-
-            claude -p "$(cat "$prompt_file")" \
-              --model opus \
-              --dangerously-skip-permissions \
-              || {
-                echo "::error::claude invocation failed"
-                git rebase --abort || true
-                exit 1
-              }
-
-            # Verify Claude removed all conflict markers from the
-            # originally-conflicted files before staging.
-            remaining=""
-            for f in $conflicts; do
-              if [ -f "$f" ] && grep -Eq '^(<{7}|={7}|>{7})( |$)' "$f"; then
-                remaining="$remaining $f"
-              fi
-            done
-            if [ -n "$remaining" ]; then
-              echo "::error::Claude left conflict markers in:$remaining"
-              git rebase --abort || true
-              exit 1
-            fi
-
-            # Stage resolutions (including deletions) and continue.
-            for f in $conflicts; do
-              if [ -e "$f" ]; then
-                git add -- "$f"
-              else
-                git rm -- "$f" || true
-              fi
-            done
-
-            if ! git -c core.editor=true rebase --continue; then
-              # Continue may stop on the next commit with new conflicts;
-              # the next loop iteration will handle them.
-              if [ -z "$(git diff --name-only --diff-filter=U || true)" ] \
-                  && { [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; }; then
-                # Probably an empty commit after resolution — skip it.
-                git -c core.editor=true rebase --skip || {
-                  echo "::error::rebase --skip failed"
-                  git rebase --abort || true
-                  exit 1
-                }
-              fi
-            fi
-
-            if [ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]; then
-              echo "Rebase complete after Claude resolution (iter $i)."
-              exit 0
-            fi
-          done
-
-          echo "::error::Rebase still unresolved after $max_iters Claude iterations."
-          git rebase --abort || true
-          exit 1
+        run: bash .github/scripts/claude-rebase.sh
 
       - name: Push
         if: steps.decide.outputs.rebase == 'true'
@@ -240,7 +130,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh api "repos/${{ github.repository }}/actions/workflows" --paginate \
-            --jq '.workflows[] | select(.path != ".github/workflows/sync-upstream.yml" and .path != ".github/workflows/fork-build.yml" and .path != ".github/workflows/build-matrix.yml") | .id' \
+            --jq '.workflows[] | select(.path != ".github/workflows/sync-upstream.yml" and .path != ".github/workflows/fork-build.yml" and .path != ".github/workflows/build-matrix.yml" and .path != ".github/workflows/fork-ci.yml") | .id' \
           | while read id; do
               gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$id/disable" || true
             done

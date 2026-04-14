@@ -131,6 +131,16 @@ export const workspaces = sqliteTable(
 		sectionId: text("section_id").references(() => workspaceSections.id, {
 			onDelete: "set null",
 		}),
+		// Transport name. "local" (default) means the workspace runs
+		// against the local filesystem via the built-in hooks. Any
+		// other value is a plugin-declared transport name; Superset
+		// tags hook dispatches with this so the plugin can claim or
+		// decline. Plugins without a `transport` declaration in their
+		// manifest stay global middleware and ignore this field.
+		transport: text("transport").notNull().default("local"),
+		// Optional display string for the transport, e.g. "127.0.0.1:34741".
+		// Used by the sidebar badge; plugins do not rely on this.
+		transportHost: text("transport_host"),
 	},
 	(table) => [
 		index("workspaces_project_id_idx").on(table.projectId),

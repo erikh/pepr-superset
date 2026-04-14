@@ -1,9 +1,35 @@
-import { projects, worktrees } from "@superset/local-db";
+import { projects, workspaces, worktrees } from "@superset/local-db";
+import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import { eq } from "drizzle-orm";
 import { track } from "main/lib/analytics";
 import { localDb } from "main/lib/local-db";
 import { workspaceInitManager } from "main/lib/workspace-init-manager";
 import type { WorkspaceInitStep } from "shared/types/workspace-init";
+
+/**
+ * Resolve the plugin-api WorkspaceContext for a workspace by id.
+ * Used to tag every hook dispatch from the init flow so plugins
+ * can claim or decline per-workspace.
+ */
+function resolveWorkspaceContext(workspaceId: string): WorkspaceContext {
+	const row = localDb
+		.select({
+			id: workspaces.id,
+			transport: workspaces.transport,
+			transportHost: workspaces.transportHost,
+		})
+		.from(workspaces)
+		.where(eq(workspaces.id, workspaceId))
+		.get();
+	if (!row) {
+		return { id: workspaceId, transport: "local", transportHost: null };
+	}
+	return {
+		id: row.id,
+		transport: row.transport,
+		transportHost: row.transportHost,
+	};
+}
 import { attemptWorkspaceAutoRenameFromPrompt } from "./ai-name";
 import { resolveWorkspaceBaseBranch } from "./base-branch";
 import { getBranchBaseConfig, setBranchBaseConfig } from "./base-branch-config";
@@ -77,6 +103,8 @@ export async function initializeWorkspaceWorktree({
 		manager.updateProgress(workspaceId, "ready", "Ready", undefined, warning);
 	};
 
+	const workspaceContext = resolveWorkspaceContext(workspaceId);
+
 	try {
 		await manager.acquireProjectLock(projectId);
 
@@ -122,13 +150,14 @@ export async function initializeWorkspaceWorktree({
 					mainRepoPath,
 					branch,
 					worktreePath,
+					workspace: workspaceContext,
 				});
 				manager.markWorktreeCreated(workspaceId);
 			}
 
 			if (manager.isCancellationRequested(workspaceId)) {
 				try {
-					await removeWorktree(mainRepoPath, worktreePath);
+					await removeWorktree(mainRepoPath, worktreePath, workspaceContext);
 				} catch (e) {
 					console.error(
 						"[workspace-init] Failed to cleanup worktree after cancel:",
@@ -147,7 +176,7 @@ export async function initializeWorkspaceWorktree({
 
 			if (manager.isCancellationRequested(workspaceId)) {
 				try {
-					await removeWorktree(mainRepoPath, worktreePath);
+					await removeWorktree(mainRepoPath, worktreePath, workspaceContext);
 				} catch (e) {
 					console.error(
 						"[workspace-init] Failed to cleanup worktree after cancel:",
@@ -468,12 +497,18 @@ export async function initializeWorkspaceWorktree({
 			"creating_worktree",
 			"Creating git worktree...",
 		);
-		await createWorktree(mainRepoPath, branch, worktreePath, startPoint);
+		await createWorktree(
+			mainRepoPath,
+			branch,
+			worktreePath,
+			startPoint,
+			workspaceContext,
+		);
 		manager.markWorktreeCreated(workspaceId);
 
 		if (manager.isCancellationRequested(workspaceId)) {
 			try {
-				await removeWorktree(mainRepoPath, worktreePath);
+				await removeWorktree(mainRepoPath, worktreePath, workspaceContext);
 			} catch (e) {
 				console.error(
 					"[workspace-init] Failed to cleanup worktree after cancel:",
@@ -492,7 +527,7 @@ export async function initializeWorkspaceWorktree({
 
 		if (manager.isCancellationRequested(workspaceId)) {
 			try {
-				await removeWorktree(mainRepoPath, worktreePath);
+				await removeWorktree(mainRepoPath, worktreePath, workspaceContext);
 			} catch (e) {
 				console.error(
 					"[workspace-init] Failed to cleanup worktree after cancel:",

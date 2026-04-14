@@ -3,8 +3,20 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import { getRegistry } from "main/lib/plugins/registry";
 import type { BranchPrefixMode } from "@superset/local-db";
+
+// Synthetic "local" workspace context for callers that dispatch
+// worktree/repo hooks without a specific workspace in hand (e.g.
+// project-wide worktree listing from the import UI). Plugins check
+// `args.workspace.transport` and fall through when it's "local", so
+// synthetic-local dispatches never route to a plugin.
+const LOCAL_WORKSPACE_CONTEXT: WorkspaceContext = {
+	id: "",
+	transport: "local",
+	transportHost: null,
+};
 import friendlyWords from "friendly-words";
 import {
 	sanitizeAuthorPrefix,
@@ -544,8 +556,10 @@ export async function createWorktree(
 	branch: string,
 	worktreePath: string,
 	startPoint = "origin/main",
+	workspace: WorkspaceContext = LOCAL_WORKSPACE_CONTEXT,
 ): Promise<void> {
 	return getRegistry().dispatch("worktree:create", {
+		workspace,
 		mainRepoPath,
 		branch,
 		worktreePath,
@@ -630,8 +644,13 @@ export async function createWorktreeFromExistingBranch(args: {
 	mainRepoPath: string;
 	branch: string;
 	worktreePath: string;
+	workspace?: WorkspaceContext;
 }): Promise<void> {
-	return getRegistry().dispatch("worktree:createFromBranch", args);
+	const { workspace = LOCAL_WORKSPACE_CONTEXT, ...rest } = args;
+	return getRegistry().dispatch("worktree:createFromBranch", {
+		workspace,
+		...rest,
+	});
 }
 
 export async function createWorktreeFromExistingBranchLocal({
@@ -756,8 +775,10 @@ export async function deleteLocalBranch({
 export async function removeWorktree(
 	mainRepoPath: string,
 	worktreePath: string,
+	workspace: WorkspaceContext = LOCAL_WORKSPACE_CONTEXT,
 ): Promise<void> {
 	return getRegistry().dispatch("worktree:remove", {
+		workspace,
 		mainRepoPath,
 		worktreePath,
 	});
@@ -861,8 +882,10 @@ export interface ExternalWorktree {
 
 export async function listExternalWorktrees(
 	mainRepoPath: string,
+	workspace: WorkspaceContext = LOCAL_WORKSPACE_CONTEXT,
 ): Promise<ExternalWorktree[]> {
 	const result = await getRegistry().dispatch("worktree:list", {
+		workspace,
 		mainRepoPath,
 	});
 	return result as ExternalWorktree[];

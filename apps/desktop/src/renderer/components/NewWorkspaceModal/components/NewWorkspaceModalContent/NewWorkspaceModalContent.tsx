@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { electronTrpc } from "renderer/lib/electron-trpc";
 import { useNewWorkspaceModalDraft } from "../../NewWorkspaceModalDraftContext";
 import { PromptGroup } from "../PromptGroup";
+import { TransportPicker } from "../TransportPicker";
 
 interface NewWorkspaceModalContentProps {
 	isOpen: boolean;
@@ -81,6 +82,7 @@ export function NewWorkspaceModalContent({
 
 	return (
 		<div className="flex-1 overflow-y-auto">
+			<TransportPicker />
 			<PromptGroup
 				projectId={draft.selectedProjectId}
 				selectedProject={selectedProject}

@@ -40,6 +40,9 @@ export interface NewWorkspaceModalDraft {
 	branchNameEdited: boolean;
 	linkedIssues: LinkedIssue[];
 	linkedPR: LinkedPR | null;
+	// Transport selection: "local" or a plugin name (e.g. "@pepr-ai/superset-plugin-wsh").
+	transport: string;
+	transportHost: string | null;
 }
 
 interface NewWorkspaceModalDraftState extends NewWorkspaceModalDraft {
@@ -58,6 +61,8 @@ const initialDraft: NewWorkspaceModalDraft = {
 	branchNameEdited: false,
 	linkedIssues: [],
 	linkedPR: null,
+	transport: "local",
+	transportHost: null,
 };
 
 function buildInitialDraftState(): NewWorkspaceModalDraftState {
@@ -166,6 +171,8 @@ export function NewWorkspaceModalDraftProvider({
 				branchNameEdited: state.branchNameEdited,
 				linkedIssues: state.linkedIssues,
 				linkedPR: state.linkedPR,
+				transport: state.transport,
+				transportHost: state.transportHost,
 			},
 			draftVersion: state.draftVersion,
 			resetKey: state.resetKey,

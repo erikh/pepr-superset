@@ -1,9 +1,16 @@
+import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { HookRegistry } from "./registry";
 import { getPluginsDir, loadPluginsFromDir } from "./loader";
+
+const TEST_WS: WorkspaceContext = {
+	id: "test-workspace",
+	transport: "local",
+	transportHost: null,
+};
 
 const FIXTURES_DIR = join(__dirname, "__fixtures__");
 
@@ -99,7 +106,7 @@ describe("plugin loader", () => {
 		registry.setDefault("config:get", async () => "default-token");
 		await loadPluginsFromDir(pluginsDir, registry);
 
-		const token = await registry.dispatch("config:get", { repoPath: "/r", key: "k" });
+		const token = await registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" });
 		expect(token).toBe("token-from-plugin");
 	});
 
@@ -116,6 +123,7 @@ describe("plugin loader", () => {
 		await loadPluginsFromDir(pluginsDir, registry);
 
 		const list = await registry.dispatch("worktree:list", {
+			workspace: TEST_WS,
 			mainRepoPath: "/repo",
 		});
 		expect(list).toEqual([

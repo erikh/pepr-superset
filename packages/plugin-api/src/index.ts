@@ -50,6 +50,21 @@ export type ConfigValue =
 	| ConfigValue[]
 	| { [key: string]: ConfigValue };
 
+// Workspace context attached to every hook invocation by the host.
+// Plugins inspect `transport` to decide whether to service the hook or
+// fall through by calling `next(args)`. `id` is the workspace row id;
+// `transportHost` is an optional display string like "127.0.0.1:34741"
+// for UI badges (plugins typically don't need to read it).
+//
+// For host-level dispatches with no workspace context (rare — see
+// `listExternalWorktrees`), the host synthesizes `{id: "", transport:
+// "local", transportHost: null}` so plugins fall through.
+export interface WorkspaceContext {
+	id: string;
+	transport: string;
+	transportHost: string | null;
+}
+
 // Master hook table: maps hook name → { args, result }.
 // To add a new hook, extend this interface; the registry and plugin API
 // pick up the new entry automatically via TypeScript inference.
@@ -64,6 +79,7 @@ export type ConfigValue =
 export interface SupersetHooks {
 	"worktree:create": {
 		args: {
+			workspace: WorkspaceContext;
 			mainRepoPath: string;
 			branch: string;
 			worktreePath: string;
@@ -73,6 +89,7 @@ export interface SupersetHooks {
 	};
 	"worktree:createFromBranch": {
 		args: {
+			workspace: WorkspaceContext;
 			mainRepoPath: string;
 			branch: string;
 			worktreePath: string;
@@ -80,19 +97,24 @@ export interface SupersetHooks {
 		result: void;
 	};
 	"worktree:remove": {
-		args: { mainRepoPath: string; worktreePath: string };
+		args: {
+			workspace: WorkspaceContext;
+			mainRepoPath: string;
+			worktreePath: string;
+		};
 		result: void;
 	};
 	"worktree:list": {
-		args: { mainRepoPath: string };
+		args: { workspace: WorkspaceContext; mainRepoPath: string };
 		result: WorktreeInfo[];
 	};
 	"repo:clone": {
-		args: { url: string; targetPath: string };
+		args: { workspace: WorkspaceContext; url: string; targetPath: string };
 		result: void;
 	};
 	"pty:spawn": {
 		args: {
+			workspace: WorkspaceContext;
 			command: string;
 			commandArgs: string[];
 			options: PtySpawnOptions;
@@ -100,11 +122,16 @@ export interface SupersetHooks {
 		result: PtyHandle;
 	};
 	"config:get": {
-		args: { repoPath: string; key: string };
+		args: { workspace: WorkspaceContext; repoPath: string; key: string };
 		result: ConfigValue | undefined;
 	};
 	"config:set": {
-		args: { repoPath: string; key: string; value: ConfigValue };
+		args: {
+			workspace: WorkspaceContext;
+			repoPath: string;
+			key: string;
+			value: ConfigValue;
+		};
 		result: void;
 	};
 }
@@ -179,11 +206,28 @@ export interface PluginAPI {
 	pluginConfig?: PluginConfigAPI;
 }
 
+/**
+ * Transport declaration. Plugins that advertise a `transport` field
+ * appear as selectable options in the New Workspace modal. Each
+ * workspace persists its chosen transport name; Superset dispatches
+ * hook calls tagged with that name, and the plugin's handlers check
+ * `args.workspace.transport` at the top of each handler to decide
+ * whether to service the call or fall through to the next handler in
+ * the chain (which eventually runs the local default).
+ */
+export interface PluginTransport {
+	name: string;
+	description: string;
+}
+
 export interface SupersetPlugin {
 	name: string;
 	version: string;
 	/** Optional declarative config schema. Declaring one surfaces the
 	 *  plugin in the Settings UI as an auto-rendered form. */
 	configSchema?: PluginConfigSchema;
+	/** Optional transport declaration. Declaring one surfaces the
+	 *  plugin as a "create workspace on this transport" option. */
+	transport?: PluginTransport;
 	register(api: PluginAPI): void | Promise<void>;
 }

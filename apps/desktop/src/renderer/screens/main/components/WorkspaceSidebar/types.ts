@@ -7,6 +7,8 @@ export interface SidebarWorkspace {
 	name: string;
 	tabOrder: number;
 	isUnread: boolean;
+	transport: string;
+	transportHost: string | null;
 	creationStatus?: "preparing" | "generating-branch" | "creating";
 }
 

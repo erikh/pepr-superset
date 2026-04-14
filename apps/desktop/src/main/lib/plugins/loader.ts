@@ -20,6 +20,7 @@ import { join, resolve } from "node:path";
 import type {
 	PluginConfigSchema,
 	PluginContext,
+	PluginTransport,
 	SupersetPlugin,
 } from "@pepr-ai/superset-plugin-api";
 import { buildPluginConfigAPI, type PluginConfigStore } from "./config-store";
@@ -38,6 +39,9 @@ export interface LoadedPlugin {
 	secretsSet: Record<string, boolean>;
 	/** Non-secret effective values, for the Settings form to render. */
 	nonSecretValues: Record<string, string | number | boolean | null>;
+	/** Transport declaration, if any. Plugins that set this surface as
+	 *  a selectable option in the New Workspace modal. */
+	transport: PluginTransport | null;
 }
 
 export interface FailedPlugin {
@@ -202,6 +206,7 @@ export async function loadPluginsFromDir(
 				configSchema: schema,
 				secretsSet,
 				nonSecretValues,
+				transport: plugin.transport ?? null,
 			});
 		} catch (error) {
 			result.failed.push({

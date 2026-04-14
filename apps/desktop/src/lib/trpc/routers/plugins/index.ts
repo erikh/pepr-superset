@@ -276,6 +276,7 @@ export const createPluginsRouter = () => {
 						status: loaded ? "loaded" : failed ? "failed" : "unknown",
 						installedVersion: loaded?.version ?? null,
 						error: failed?.error ?? null,
+						transport: loaded?.transport ?? null,
 					};
 				}),
 			};

@@ -1002,6 +1002,8 @@ ${sanitizeText(truncatedBody)}`;
 										)
 									: aiBranchName) || undefined,
 							compareBaseBranch: compareBaseBranch || undefined,
+							transport: draft.transport,
+							transportHost: draft.transportHost,
 						},
 						{
 							agentLaunchRequest: launchRequest ?? undefined,

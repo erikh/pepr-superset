@@ -288,6 +288,8 @@ export function ProjectSection({
 											sectionId={null}
 											sections={sections}
 											orderedWorkspaceIds={orderedWorkspaceIds}
+											transport={item.workspace.transport}
+											transportHost={item.workspace.transportHost}
 										/>
 									) : (
 										<WorkspaceSection
@@ -402,6 +404,8 @@ export function ProjectSection({
 										sectionId={null}
 										sections={sections}
 										orderedWorkspaceIds={orderedWorkspaceIds}
+										transport={item.workspace.transport}
+										transportHost={item.workspace.transportHost}
 									/>
 								) : (
 									<WorkspaceSection

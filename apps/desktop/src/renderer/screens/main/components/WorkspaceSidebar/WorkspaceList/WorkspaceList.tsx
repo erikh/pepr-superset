@@ -36,6 +36,8 @@ export function WorkspaceList({
 					sectionId={sectionId}
 					sections={sections}
 					orderedWorkspaceIds={orderedWorkspaceIds}
+					transport={workspace.transport}
+					transportHost={workspace.transportHost}
 				/>
 			))}
 		</>

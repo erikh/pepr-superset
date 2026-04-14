@@ -112,6 +112,8 @@ export const createQueryProcedures = () => {
 				isUnread: boolean;
 				isUnnamed: boolean;
 				createdBySuperset: boolean | null;
+				transport: string;
+				transportHost: string | null;
 			};
 
 			type SectionItem = {

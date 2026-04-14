@@ -1,5 +1,12 @@
+import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { HookRegistry } from "./registry";
+
+const TEST_WS: WorkspaceContext = {
+	id: "test-workspace",
+	transport: "local",
+	transportHost: null,
+};
 
 describe("HookRegistry", () => {
 	let registry: HookRegistry;
@@ -14,6 +21,7 @@ describe("HookRegistry", () => {
 		]);
 
 		const result = await registry.dispatch("worktree:list", {
+			workspace: TEST_WS,
 			mainRepoPath: "/repo",
 		});
 
@@ -24,7 +32,7 @@ describe("HookRegistry", () => {
 
 	test("dispatch throws when no default and no handlers", async () => {
 		await expect(
-			registry.dispatch("config:get", { repoPath: "/r", key: "k" }),
+			registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" }),
 		).rejects.toThrow(/No default impl/);
 	});
 
@@ -41,7 +49,7 @@ describe("HookRegistry", () => {
 			return result;
 		});
 
-		const result = await registry.dispatch("config:get", { repoPath: "/r", key: "k" });
+		const result = await registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" });
 
 		expect(result).toBe("token-from-default");
 		expect(events).toEqual(["p1-before", "default", "p1-after"]);
@@ -54,10 +62,13 @@ describe("HookRegistry", () => {
 			return [];
 		});
 		registry.register("rewriter", "worktree:list", async (_, next) => {
-			return next({ mainRepoPath: "/rewritten" });
+			return next({ workspace: TEST_WS, mainRepoPath: "/rewritten" });
 		});
 
-		await registry.dispatch("worktree:list", { mainRepoPath: "/original" });
+		await registry.dispatch("worktree:list", {
+			workspace: TEST_WS,
+			mainRepoPath: "/original",
+		});
 
 		expect(state.seen).not.toBeNull();
 		expect(state.seen?.mainRepoPath).toBe("/rewritten");
@@ -73,6 +84,7 @@ describe("HookRegistry", () => {
 		});
 
 		const result = await registry.dispatch("worktree:list", {
+			workspace: TEST_WS,
 			mainRepoPath: "/repo",
 		});
 
@@ -89,7 +101,7 @@ describe("HookRegistry", () => {
 		});
 		registry.register("shortcut", "config:get", async () => "plugin-token");
 
-		const result = await registry.dispatch("config:get", { repoPath: "/r", key: "k" });
+		const result = await registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" });
 
 		expect(result).toBe("plugin-token");
 		expect(defaultCalled).toBe(false);
@@ -120,7 +132,7 @@ describe("HookRegistry", () => {
 			return r;
 		});
 
-		await registry.dispatch("config:get", { repoPath: "/r", key: "k" });
+		await registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" });
 
 		expect(events).toEqual([
 			"a-in",
@@ -154,7 +166,7 @@ describe("HookRegistry", () => {
 			return next(args);
 		});
 
-		const result = await registry.dispatch("config:get", { repoPath: "/r", key: "k" });
+		const result = await registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" });
 
 		expect(result).toBe("cutoff-token");
 		expect(events).toEqual(["a-in", "cutoff", "a-out"]);
@@ -168,7 +180,7 @@ describe("HookRegistry", () => {
 			next(args),
 		);
 
-		await expect(registry.dispatch("config:get", { repoPath: "/r", key: "k" })).rejects.toThrow("boom");
+		await expect(registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" })).rejects.toThrow("boom");
 	});
 
 	test("error thrown by a plugin handler propagates and does not call later handlers", async () => {
@@ -194,7 +206,7 @@ describe("HookRegistry", () => {
 			return next(args);
 		});
 
-		await expect(registry.dispatch("config:get", { repoPath: "/r", key: "k" })).rejects.toThrow("nope");
+		await expect(registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" })).rejects.toThrow("nope");
 		expect(events).toEqual(["thrower", "a-catch:nope"]);
 	});
 
@@ -232,7 +244,7 @@ describe("HookRegistry", () => {
 		expect(api.context.pluginName).toBe("test-plugin");
 		api.registerHook("config:get", async () => "from-api");
 
-		const result = await registry.dispatch("config:get", { repoPath: "/r", key: "k" });
+		const result = await registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" });
 		expect(result).toBe("from-api");
 		expect(registry.describeChain("config:get")).toEqual(["test-plugin"]);
 	});
@@ -245,7 +257,7 @@ describe("HookRegistry", () => {
 		});
 		registry.register("p1", "worktree:list", async (_args, next) => next());
 
-		const input = { mainRepoPath: "/x" };
+		const input = { workspace: TEST_WS, mainRepoPath: "/x" };
 		await registry.dispatch("worktree:list", input);
 
 		expect(state.seen).toBe(input);

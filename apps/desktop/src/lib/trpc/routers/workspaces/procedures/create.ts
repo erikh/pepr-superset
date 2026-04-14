@@ -270,6 +270,13 @@ export const createCreateProcedures = () => {
 						sourceWorkspaceId: z.string().optional(),
 						useExistingBranch: z.boolean().optional(),
 						applyPrefix: z.boolean().optional().default(true),
+						// Transport choice (see WorkspaceContext in plugin-api).
+						// Undefined / "local" → runs against the local filesystem
+						// via built-in hooks. Any other value is a plugin-declared
+						// transport name and the plugin is expected to service
+						// worktree/repo/config/pty hooks for this workspace.
+						transport: z.string().optional(),
+						transportHost: z.string().nullable().optional(),
 					})
 					.refine(
 						(data) => !(data.compareBaseBranch && data.sourceWorkspaceId),
@@ -489,6 +496,8 @@ export const createCreateProcedures = () => {
 						name: input.name ?? branch,
 						isUnnamed: !input.name,
 						tabOrder: maxTabOrder + 1,
+						transport: input.transport ?? "local",
+						transportHost: input.transportHost ?? null,
 					})
 					.returning()
 					.get();

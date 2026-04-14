@@ -47,6 +47,8 @@ interface WorkspaceListItemProps {
 	sectionId?: string | null;
 	sections?: { id: string; name: string }[];
 	orderedWorkspaceIds?: string[];
+	transport?: string;
+	transportHost?: string | null;
 }
 
 export function WorkspaceListItem({
@@ -63,6 +65,8 @@ export function WorkspaceListItem({
 	sectionId = null,
 	sections = [],
 	orderedWorkspaceIds = [],
+	transport = "local",
+	transportHost = null,
 }: WorkspaceListItemProps) {
 	const isBranchWorkspace = type === "branch";
 	const navigate = useNavigate();
@@ -430,11 +434,22 @@ export function WorkspaceListItem({
 							</div>
 						</div>
 
-						{(showBranchSubtitle || pr) && (
+						{(showBranchSubtitle || pr || transport !== "local") && (
 							<div className="flex items-center gap-2 text-[11px] w-full">
 								{showBranchSubtitle && (
 									<span className="text-muted-foreground/60 truncate font-mono leading-tight">
 										{branch}
+									</span>
+								)}
+								{transport !== "local" && (
+									<span
+										className="px-1.5 py-0.5 rounded bg-accent/50 text-[10px] text-muted-foreground font-mono"
+										title={`Workspace runs via plugin transport: ${transport}${
+											transportHost ? ` @ ${transportHost}` : ""
+										}`}
+									>
+										{transport.replace(/^@[^/]+\//, "")}
+										{transportHost ? ` @ ${transportHost}` : ""}
 									</span>
 								)}
 								{pr && (

@@ -4,6 +4,7 @@
 // ~/.superset/plugins/ is discovered and given a chance to register its
 // hook handlers.
 
+import { PluginConfigStore } from "./config-store";
 import { registerBuiltInDefaults } from "./defaults";
 import {
 	type LoadPluginsResult,
@@ -14,6 +15,7 @@ import { getRegistry } from "./registry";
 
 let _initialized = false;
 let _loadResult: LoadPluginsResult | null = null;
+let _configStore: PluginConfigStore | null = null;
 
 export async function initPlugins(options?: {
 	pluginsDir?: string;
@@ -30,11 +32,15 @@ export async function initPlugins(options?: {
 	if (options?.skipLoad) {
 		_initialized = true;
 		_loadResult = { loaded: [], failed: [] };
+		_configStore = new PluginConfigStore(
+			options?.pluginsDir ?? getPluginsDir(),
+		);
 		return _loadResult;
 	}
 
 	const dir = options?.pluginsDir ?? getPluginsDir();
-	const result = await loadPluginsFromDir(dir, registry);
+	_configStore = new PluginConfigStore(dir);
+	const result = await loadPluginsFromDir(dir, registry, _configStore);
 
 	_initialized = true;
 	_loadResult = result;
@@ -53,8 +59,13 @@ export function getLoadResult(): LoadPluginsResult | null {
 	return _loadResult;
 }
 
+export function getConfigStore(): PluginConfigStore | null {
+	return _configStore;
+}
+
 /** Test-only: forget previous init state so the next initPlugins() runs. */
 export function resetInitForTest(): void {
 	_initialized = false;
 	_loadResult = null;
+	_configStore = null;
 }

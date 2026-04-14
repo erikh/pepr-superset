@@ -18,15 +18,26 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type {
+	PluginConfigSchema,
 	PluginContext,
 	SupersetPlugin,
 } from "@pepr-ai/superset-plugin-api";
+import { buildPluginConfigAPI, type PluginConfigStore } from "./config-store";
 import type { HookRegistry } from "./registry";
 
 export interface LoadedPlugin {
 	name: string;
 	version: string;
 	pluginDir: string;
+	/** The plugin's declared schema, if any. Null means the plugin did
+	 *  not declare a `configSchema` and thus should not appear in the
+	 *  Settings UI's plugin-config section. */
+	configSchema: PluginConfigSchema | null;
+	/** Secret keys currently set. Safe to expose over tRPC — plaintext
+	 *  is deliberately omitted. */
+	secretsSet: Record<string, boolean>;
+	/** Non-secret effective values, for the Settings form to render. */
+	nonSecretValues: Record<string, string | number | boolean | null>;
 }
 
 export interface FailedPlugin {
@@ -96,6 +107,7 @@ function extractPlugin(moduleExports: unknown): SupersetPlugin | null {
 export async function loadPluginsFromDir(
 	pluginsDir: string,
 	registry: HookRegistry,
+	configStore?: PluginConfigStore,
 ): Promise<LoadPluginsResult> {
 	const result: LoadPluginsResult = { loaded: [], failed: [] };
 
@@ -146,12 +158,50 @@ export async function loadPluginsFromDir(
 						: pluginsDir,
 			};
 
-			await plugin.register(registry.apiFor(context));
+			// If the plugin declared a schema, hydrate values from the
+			// store and hand them to the plugin via api.pluginConfig.
+			// The configStore is optional — tests pass undefined, in
+			// which case we fall back to the declared defaults.
+			const schema = plugin.configSchema ?? null;
+			let secretsSet: Record<string, boolean> = {};
+			const nonSecretValues: Record<
+				string,
+				string | number | boolean | null
+			> = {};
+			const apiExtras: Parameters<typeof registry.apiFor>[1] = {};
+			if (schema !== null) {
+				const effective =
+					configStore !== undefined
+						? configStore.readEffective(pluginName, schema)
+						: {
+								values: Object.fromEntries(
+									schema.map((f) => [f.key, f.default ?? null]),
+								),
+								secretsSet: Object.fromEntries(
+									schema
+										.filter((f) => f.type === "secret")
+										.map((f) => [f.key, false]),
+								),
+							};
+				apiExtras.pluginConfig = buildPluginConfigAPI(effective.values);
+				secretsSet = effective.secretsSet;
+				// For the Settings UI we need a redacted projection: drop
+				// plaintext for secrets so the renderer never sees them.
+				for (const field of schema) {
+					if (field.type === "secret") continue;
+					nonSecretValues[field.key] = effective.values[field.key];
+				}
+			}
+
+			await plugin.register(registry.apiFor(context, apiExtras));
 
 			result.loaded.push({
 				name: plugin.name,
 				version: plugin.version,
 				pluginDir: context.pluginDir,
+				configSchema: schema,
+				secretsSet,
+				nonSecretValues,
 			});
 		} catch (error) {
 			result.failed.push({

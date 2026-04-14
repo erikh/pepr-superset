@@ -17,6 +17,7 @@ import { createMenuRouter } from "./menu";
 import { createModelProvidersRouter } from "./model-providers";
 import { createNotificationsRouter } from "./notifications";
 import { createPermissionsRouter } from "./permissions";
+import { createPluginConfigRouter } from "./plugin-config";
 import { createPluginsRouter } from "./plugins";
 import { createPortsRouter } from "./ports";
 import { createProjectsRouter } from "./projects";
@@ -48,6 +49,7 @@ export const createAppRouter = (getWindow: () => BrowserWindow | null) => {
 		notifications: createNotificationsRouter(),
 		permissions: createPermissionsRouter(),
 		plugins: createPluginsRouter(),
+		pluginConfig: createPluginConfigRouter(),
 		ports: createPortsRouter(),
 		resourceMetrics: createResourceMetricsRouter(),
 		menu: createMenuRouter(),

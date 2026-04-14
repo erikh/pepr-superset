@@ -4,6 +4,7 @@ import type {
 	HookName,
 	HookResult,
 	PluginAPI,
+	PluginConfigAPI,
 	PluginContext,
 } from "@pepr-ai/superset-plugin-api";
 
@@ -96,9 +97,16 @@ export class HookRegistry {
 	 * Produces the `PluginAPI` object handed to a plugin's `register()`.
 	 * All calls funnel through this registry; the plugin's name is stamped
 	 * onto each handler for logging/debug.
+	 *
+	 * `extras.pluginConfig` is injected by the loader when the plugin
+	 * declared a `configSchema`, so hooks implementing the plugin can
+	 * read effective config values at register time.
 	 */
-	apiFor(context: PluginContext): PluginAPI {
-		return {
+	apiFor(
+		context: PluginContext,
+		extras?: { pluginConfig?: PluginConfigAPI },
+	): PluginAPI {
+		const api: PluginAPI = {
 			context,
 			registerHook: <K extends HookName>(
 				name: K,
@@ -110,6 +118,10 @@ export class HookRegistry {
 				console.log(`[plugin:${context.pluginName}]`, ...args);
 			},
 		};
+		if (extras?.pluginConfig !== undefined) {
+			api.pluginConfig = extras.pluginConfig;
+		}
+		return api;
 	}
 }
 

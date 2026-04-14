@@ -176,7 +176,15 @@ const SECTION_GROUPS: SectionGroup[] = [
 export function GeneralSettings({ matchCounts }: GeneralSettingsProps) {
 	const matchRoute = useMatchRoute();
 	const { data: platform } = electronTrpc.window.getPlatform.useQuery();
+	const { data: pluginConfigList } =
+		electronTrpc.pluginConfig.list.useQuery(undefined, {
+			// The plugin config tRPC endpoint is lightweight and changes
+			// only on plugin install / uninstall (both require a restart),
+			// so a single fetch per mount is sufficient.
+			staleTime: 30_000,
+		});
 	const isMac = platform === "darwin";
+	const hasPluginConfigs = (pluginConfigList?.plugins.length ?? 0) > 0;
 
 	return (
 		<>
@@ -225,6 +233,37 @@ export function GeneralSettings({ matchCounts }: GeneralSettingsProps) {
 					</div>
 				);
 			})}
+
+			{hasPluginConfigs && !matchCounts && (
+				<div className="mt-4">
+					<h2 className="text-[10px] font-medium text-muted-foreground/60 uppercase tracking-[0.1em] px-3 mb-1">
+						Plugin configuration
+					</h2>
+					<nav className="flex flex-col">
+						{(pluginConfigList?.plugins ?? []).map((entry) => {
+							const to = "/settings/plugins/$pkg";
+							const params = { pkg: encodeURIComponent(entry.pkg) };
+							const isActive = matchRoute({ to, params });
+							return (
+								<Link
+									key={entry.pkg}
+									to={to}
+									params={params}
+									className={cn(
+										"flex items-center gap-3 px-3 py-1.5 text-sm rounded-md transition-colors text-left",
+										isActive
+											? "bg-accent text-accent-foreground"
+											: "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground",
+									)}
+								>
+									<HiOutlinePuzzlePiece className="h-4 w-4" />
+									<span className="flex-1 truncate">{entry.pkg}</span>
+								</Link>
+							);
+						})}
+					</nav>
+				</div>
+			)}
 		</>
 	);
 }

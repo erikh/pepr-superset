@@ -128,14 +128,62 @@ export interface PluginContext {
 	pluginDir: string;
 }
 
+// Plugin configuration contract.
+//
+// Plugins declare a static `configSchema` alongside their `register()`
+// entry point; the host reads it, merges it with any persisted values,
+// and exposes the result to the plugin via `api.pluginConfig.get()` at
+// register time. The host also renders a Settings panel for every
+// plugin that declares a schema — one form per plugin, auto-rendered
+// from the field list — so operators don't have to hand-edit JSON on
+// disk to reconfigure a plugin.
+//
+// Scope of V1:
+//   - flat key/value, no nested objects, no enums
+//   - `"secret"` fields are stored encrypted via Electron `safeStorage`
+//     when available, and the plaintext is NEVER returned to the
+//     renderer — only a "is set" boolean. Plugins running in main
+//     process can still read the plaintext via `api.pluginConfig.get()`
+//   - values are delivered to the plugin at register time. Live
+//     reconfiguration requires a host restart (same as install /
+//     uninstall), which the renderer surfaces in its restart banner.
+export type PluginConfigFieldType = "string" | "number" | "boolean" | "secret";
+
+export interface PluginConfigField {
+	key: string;
+	type: PluginConfigFieldType;
+	label: string;
+	description?: string;
+	default?: string | number | boolean | null;
+	required?: boolean;
+	placeholder?: string;
+}
+
+export type PluginConfigSchema = readonly PluginConfigField[];
+
+export type PluginConfigValue = string | number | boolean | null;
+export type PluginConfigValues = Readonly<Record<string, PluginConfigValue>>;
+
+export interface PluginConfigAPI {
+	/** Value for `key`, or the schema default, or null. */
+	get(key: string): PluginConfigValue;
+	/** Current effective values, merged with defaults. */
+	getAll(): PluginConfigValues;
+}
+
 export interface PluginAPI {
 	context: PluginContext;
 	registerHook<K extends HookName>(name: K, handler: HookHandler<K>): void;
 	log(...args: unknown[]): void;
+	/** Present when the plugin declared a `configSchema`. */
+	pluginConfig?: PluginConfigAPI;
 }
 
 export interface SupersetPlugin {
 	name: string;
 	version: string;
+	/** Optional declarative config schema. Declaring one surfaces the
+	 *  plugin in the Settings UI as an auto-rendered form. */
+	configSchema?: PluginConfigSchema;
 	register(api: PluginAPI): void | Promise<void>;
 }

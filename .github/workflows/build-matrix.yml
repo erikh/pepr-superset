@@ -44,15 +44,6 @@ jobs:
               apps/desktop/release/*.zip
               apps/desktop/release/latest-mac.yml
             artifact: superset-macos-arm64
-          - display: macOS x86_64 (DMG)
-            runner: macos-latest
-            arch_flag: --x64
-            needs_linux_build_tools: false
-            pattern: |
-              apps/desktop/release/*.dmg
-              apps/desktop/release/*.zip
-              apps/desktop/release/latest-mac.yml
-            artifact: superset-macos-x64
     steps:
       - uses: actions/checkout@v4
         with:

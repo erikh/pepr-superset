@@ -38,7 +38,6 @@ function getFeedUrlForTarget(): string | null {
 	const p = osPlatform();
 	const a = osArch();
 	if (p === "darwin" && a === "arm64") return `${base}/pepr-macos-arm64-latest`;
-	if (p === "darwin" && a === "x64") return `${base}/pepr-macos-x64-latest`;
 	if (p === "linux" && a === "x64") return `${base}/pepr-linux-x64-latest`;
 	if (p === "linux" && a === "arm64")
 		return `${base}/pepr-linux-aarch64-latest`;

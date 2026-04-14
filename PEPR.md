@@ -1,5 +1,25 @@
 # pepr-ai fork conventions
 
+## Project rules
+
+These are hard rules for any change to this repo. They apply to humans
+and agents equally, and they override convenience.
+
+- **Never force push.** `git push --force` and `git push --force-with-lease`
+  are not allowed on any branch — main or feature. If history is wrong,
+  fix forward with a new commit. The only exception is an explicit,
+  in-session instruction from the user for a specific branch; a prior
+  approval does not carry over.
+- **Always add unit and integration tests.** Every change that touches
+  behaviour ships with both a unit test and an integration test
+  exercising the new path. Bug fixes ship with a regression test that
+  fails on the old code and passes on the fix. "Trivial" is not an
+  exemption — if it's worth changing, it's worth a test.
+- **Lints and typecheck are part of testing.** `bun run lint`, 
+  `bun run format:check`, and `bun run typecheck` must pass before a
+  change is considered done. Do not disable rules, add `biome-ignore`,
+  or weaken types to make them pass; fix the underlying issue.
+
 Conventions that apply only to the `pepr-ai/superset` fork, not to upstream
 `superset-sh/superset`. Everything in this file is layered on top of the
 upstream AGENTS.md; upstream rules still apply.

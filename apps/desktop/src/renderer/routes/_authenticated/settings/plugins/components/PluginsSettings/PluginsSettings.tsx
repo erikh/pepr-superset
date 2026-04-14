@@ -58,6 +58,7 @@ export function PluginsSettings() {
 	const { data, isLoading } = electronTrpc.plugins.list.useQuery();
 	const installMutation = electronTrpc.plugins.install.useMutation();
 	const uninstallMutation = electronTrpc.plugins.uninstall.useMutation();
+	const restartMutation = electronTrpc.settings.restartApp.useMutation();
 
 	const [packageName, setPackageName] = useState("");
 	const [packageVersion, setPackageVersion] = useState("");
@@ -141,8 +142,17 @@ export function PluginsSettings() {
 				<Alert>
 					<HiOutlineArrowPath className="h-4 w-4" />
 					<AlertTitle>Restart required</AlertTitle>
-					<AlertDescription>
-						Plugin changes take effect after Superset is restarted.
+					<AlertDescription className="flex items-center justify-between gap-3">
+						<span>
+							Plugin changes take effect after Superset is restarted.
+						</span>
+						<Button
+							size="sm"
+							onClick={() => restartMutation.mutate()}
+							disabled={restartMutation.isPending}
+						>
+							{restartMutation.isPending ? "Restarting…" : "Restart now"}
+						</Button>
 					</AlertDescription>
 				</Alert>
 			)}

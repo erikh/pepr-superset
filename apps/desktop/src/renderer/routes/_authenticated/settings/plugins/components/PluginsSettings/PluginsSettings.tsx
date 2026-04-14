@@ -15,6 +15,7 @@ import {
 import { useState } from "react";
 import {
 	HiOutlineArrowPath,
+	HiOutlineKey,
 	HiOutlinePuzzlePiece,
 	HiOutlineTrash,
 } from "react-icons/hi2";
@@ -70,6 +71,7 @@ export function PluginsSettings() {
 		error: p.error,
 	}));
 	const pluginsDir = data?.pluginsDir ?? "~/.superset/plugins";
+	const githubAuthAvailable = data?.githubAuthAvailable ?? false;
 
 	async function handleInstall(event: React.FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -144,6 +146,22 @@ export function PluginsSettings() {
 					</AlertDescription>
 				</Alert>
 			)}
+
+			<div className="flex items-center gap-2 text-xs text-muted-foreground">
+				<HiOutlineKey className="h-3.5 w-3.5" />
+				{githubAuthAvailable ? (
+					<span>
+						GitHub token detected — private repos can be installed via git
+						URLs (e.g. <code>github:org/repo</code>).
+					</span>
+				) : (
+					<span>
+						No GitHub token in the environment. Set <code>GH_TOKEN</code> /
+						<code>GITHUB_TOKEN</code> or run <code>gh auth login</code> before
+						starting Superset to install from private repos.
+					</span>
+				)}
+			</div>
 
 			<form
 				onSubmit={handleInstall}

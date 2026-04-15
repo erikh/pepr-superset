@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { access, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { isWshUrl, parseWshUrl } from "@pepr-ai/superset-plugin-api";
 import {
 	BRANCH_PREFIX_MODES,
 	EXTERNAL_APPS,
@@ -138,9 +139,16 @@ async function initGitRepo(path: string): Promise<{ defaultBranch: string }> {
 	return { defaultBranch };
 }
 
+// deriveProjectName is kept in a separate file so its (pure) logic
+// can be unit-tested without pulling in this module's heavy
+// electron/drizzle/git imports. Re-export for internal callers.
+export { deriveProjectName } from "./utils/derive-project-name";
+
+import { deriveProjectName } from "./utils/derive-project-name";
+
 /** Insert or update a project record in the local database, returning the persisted row. */
 function upsertProject(mainRepoPath: string, defaultBranch: string): Project {
-	const name = basename(mainRepoPath);
+	const name = deriveProjectName(mainRepoPath);
 
 	const existing = localDb
 		.select()
@@ -180,7 +188,14 @@ async function ensureMainWorkspace(project: Project): Promise<void> {
 		return;
 	}
 
-	const branch = await getCurrentBranch(project.mainRepoPath);
+	// For wsh:// projects there's no local git checkout to query, so
+	// we can't shell out to `git rev-parse --abbrev-ref HEAD`. Fall
+	// back to the project's stored `defaultBranch` instead — it was
+	// recorded at create time from the operator's UI input or the
+	// remote server's default branch discovery.
+	const branch = isWshUrl(project.mainRepoPath)
+		? project.defaultBranch
+		: await getCurrentBranch(project.mainRepoPath);
 	if (!branch) {
 		console.warn(
 			`[ensureMainWorkspace] Could not determine current branch for project ${project.id}`,
@@ -1167,6 +1182,69 @@ export const createProjectsRouter = (getWindow: () => BrowserWindow | null) => {
 				track("project_opened", {
 					project_id: project.id,
 					method: "init",
+				});
+
+				return { project };
+			}),
+
+		/**
+		 * Create a project backed by a wsh:// URL. The plugin
+		 * `@pepr-ai/superset-plugin-wsh` services the repo + worktree
+		 * hooks on the remote; Superset only stores a tracking row in
+		 * the local DB. When the URL has a non-empty path, that path
+		 * is taken as the repo location on the wsh server; otherwise
+		 * a name must be supplied and we append it to the base URL.
+		 */
+		createFromWshUrl: publicProcedure
+			.input(
+				z.object({
+					url: z
+						.string()
+						.min(1)
+						.refine((val) => isWshUrl(val), {
+							message:
+								"Must be a valid wsh URL (wsh://[user@]host:port[/path])",
+						}),
+					/** Optional display/default branch. Defaults to "main". */
+					defaultBranch: z
+						.string()
+						.trim()
+						.optional()
+						.transform((v) => (v && v.length > 0 ? v : "main")),
+				}),
+			)
+			.mutation(({ input }) => {
+				const mainRepoPath = input.url;
+				// Guard against the degenerate `wsh://host:port` case —
+				// we need SOME segment to use as the repo name.
+				try {
+					const parsed = parseWshUrl(mainRepoPath);
+					if (parsed.path.replace(/\/+/g, "").length === 0) {
+						throw new TRPCError({
+							code: "BAD_REQUEST",
+							message:
+								"wsh URL must include a repo path, e.g. wsh://wsh@host:22/myrepo",
+						});
+					}
+				} catch (error) {
+					if (error instanceof TRPCError) throw error;
+					const message =
+						error instanceof Error ? error.message : String(error);
+					throw new TRPCError({ code: "BAD_REQUEST", message });
+				}
+
+				const project = upsertProject(mainRepoPath, input.defaultBranch);
+				// Intentionally skip ensureMainWorkspace here: the first
+				// workspace creation through the New Workspace flow will
+				// trigger worktree:create → ensureRepoAndWorktree on the
+				// plugin side, which idempotently creates an empty repo
+				// on the wsh host (REPO INIT) if it isn't there yet. The
+				// local-branch auto-create is meaningless for a remote
+				// project with no checked-out working tree.
+
+				track("project_opened", {
+					project_id: project.id,
+					method: "wsh_url",
 				});
 
 				return { project };

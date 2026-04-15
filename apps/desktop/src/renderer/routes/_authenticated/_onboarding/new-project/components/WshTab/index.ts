@@ -1,0 +1,1 @@
+export { WshTab } from "./WshTab";

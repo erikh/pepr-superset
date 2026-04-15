@@ -1,3 +1,4 @@
+import { isWshUrl, parseWshUrl } from "@pepr-ai/superset-plugin-api";
 import { projects, workspaces, worktrees } from "@superset/local-db";
 import { and, eq, isNull, not } from "drizzle-orm";
 import { track } from "main/lib/analytics";
@@ -302,6 +303,30 @@ export const createCreateProcedures = () => {
 				if (!project) {
 					throw new Error(`Project ${input.projectId} not found`);
 				}
+
+				// For wsh:// projects, auto-pick the wsh transport and
+				// derive its ssh:// form from the project's URL so the
+				// caller doesn't need to explicitly choose it in the UI
+				// every time. An explicit transport/transportHost in
+				// the input still wins (manual override / test harness).
+				let resolvedTransport = input.transport;
+				let resolvedTransportHost = input.transportHost;
+				if (resolvedTransport === undefined && isWshUrl(project.mainRepoPath)) {
+					try {
+						const parsed = parseWshUrl(project.mainRepoPath);
+						resolvedTransport = "wsh";
+						if (
+							resolvedTransportHost === undefined ||
+							resolvedTransportHost === null
+						) {
+							resolvedTransportHost = parsed.sshUrl;
+						}
+					} catch {
+						// Project URL must have been malformed at persist
+						// time; fall through and let the plugin error
+						// surface on dispatch.
+					}
+				}
 				const requestedCompareBaseBranch = input.compareBaseBranch;
 
 				const sourceWorkspace = input.sourceWorkspaceId
@@ -496,8 +521,8 @@ export const createCreateProcedures = () => {
 						name: input.name ?? branch,
 						isUnnamed: !input.name,
 						tabOrder: maxTabOrder + 1,
-						transport: input.transport ?? "local",
-						transportHost: input.transportHost ?? null,
+						transport: resolvedTransport ?? "local",
+						transportHost: resolvedTransportHost ?? null,
 					})
 					.returning()
 					.get();

@@ -1,3 +1,13 @@
+export {
+	DEFAULT_WSH_USER,
+	formatWshUrl,
+	isWshUrl,
+	joinWshUrl,
+	type ParsedWshUrl,
+	parseWshUrl,
+	WSH_URL_SCHEME,
+} from "./wsh-url";
+
 // Public types and contracts for the Superset desktop plugin system.
 //
 // A Superset plugin is an npm package whose default export satisfies

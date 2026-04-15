@@ -4,6 +4,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { HiArrowLeft } from "react-icons/hi2";
 import {
+	LuCloud,
 	LuFolderPlus,
 	LuGitBranch,
 	LuLayoutTemplate,
@@ -14,6 +15,7 @@ import { CloneRepoTab } from "./components/CloneRepoTab";
 import { EmptyRepoTab } from "./components/EmptyRepoTab";
 import { PathSelector } from "./components/PathSelector";
 import { TemplateTab } from "./components/TemplateTab";
+import { WshTab } from "./components/WshTab";
 import type { NewProjectMode } from "./constants";
 
 export const Route = createFileRoute(
@@ -46,6 +48,12 @@ const OPTIONS: {
 		description: "Start from a project template",
 		icon: LuLayoutTemplate,
 	},
+	{
+		mode: "wsh",
+		label: "Remote (wsh)",
+		description: "Create on a wsh server by URL",
+		icon: LuCloud,
+	},
 ];
 
 function NewProjectPage() {
@@ -76,9 +84,11 @@ function NewProjectPage() {
 					<div className="w-full flex flex-col gap-5">
 						<h1 className="text-lg font-medium text-foreground">New Project</h1>
 
-						<PathSelector value={parentDir} onChange={setParentDir} />
+						{mode !== "wsh" && (
+							<PathSelector value={parentDir} onChange={setParentDir} />
+						)}
 
-						<div className="grid grid-cols-3 gap-3">
+						<div className="grid grid-cols-2 md:grid-cols-4 gap-3">
 							{OPTIONS.map((option) => {
 								const selected = mode === option.mode;
 								return (
@@ -124,6 +134,7 @@ function NewProjectPage() {
 						{mode === "template" && (
 							<TemplateTab onError={setError} parentDir={parentDir} />
 						)}
+						{mode === "wsh" && <WshTab onError={setError} />}
 
 						{error && (
 							<div className="w-full flex items-start gap-2 rounded-md px-4 py-3 bg-destructive/10 border border-destructive/20">

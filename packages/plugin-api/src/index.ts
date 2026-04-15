@@ -26,6 +26,12 @@ export interface PtySpawnOptions {
 	rows: number;
 	cwd?: string;
 	env?: Record<string, string>;
+	/** Stable identifier for this pane/session. Plugins that back the
+	 *  PTY with a persistent remote session (e.g. tmux on a wsh host)
+	 *  use this as the session name so reconnections can reattach to
+	 *  the same running process. Optional; the local default handler
+	 *  ignores it. */
+	paneId?: string;
 }
 
 // PTY sessions are stateful, so a single `pty:spawn` hook returns an object
@@ -85,7 +91,7 @@ export interface SupersetHooks {
 			worktreePath: string;
 			startPoint?: string;
 		};
-		result: void;
+		result: undefined;
 	};
 	"worktree:createFromBranch": {
 		args: {
@@ -94,7 +100,7 @@ export interface SupersetHooks {
 			branch: string;
 			worktreePath: string;
 		};
-		result: void;
+		result: undefined;
 	};
 	"worktree:remove": {
 		args: {
@@ -102,7 +108,7 @@ export interface SupersetHooks {
 			mainRepoPath: string;
 			worktreePath: string;
 		};
-		result: void;
+		result: undefined;
 	};
 	"worktree:list": {
 		args: { workspace: WorkspaceContext; mainRepoPath: string };
@@ -110,7 +116,7 @@ export interface SupersetHooks {
 	};
 	"repo:clone": {
 		args: { workspace: WorkspaceContext; url: string; targetPath: string };
-		result: void;
+		result: undefined;
 	};
 	"pty:spawn": {
 		args: {
@@ -132,7 +138,7 @@ export interface SupersetHooks {
 			key: string;
 			value: ConfigValue;
 		};
-		result: void;
+		result: undefined;
 	};
 }
 
@@ -140,14 +146,22 @@ export type HookName = keyof SupersetHooks;
 export type HookArgs<K extends HookName> = SupersetHooks[K]["args"];
 export type HookResult<K extends HookName> = SupersetHooks[K]["result"];
 
+// Hooks declared with `result: undefined` are bridged to `Promise<void>`
+// at the return-type level so handlers can omit an explicit `return`.
+// `void` is only valid inside a type-argument slot per biome's
+// `noConfusingVoidType`, so we keep it wrapped in `Promise<...>`.
+export type HookReturn<K extends HookName> = [HookResult<K>] extends [undefined]
+	? Promise<void>
+	: Promise<HookResult<K>>;
+
 export type HookNext<K extends HookName> = (
 	args?: HookArgs<K>,
-) => Promise<HookResult<K>>;
+) => HookReturn<K>;
 
 export type HookHandler<K extends HookName> = (
 	args: HookArgs<K>,
 	next: HookNext<K>,
-) => Promise<HookResult<K>>;
+) => HookReturn<K>;
 
 export interface PluginContext {
 	pluginName: string;

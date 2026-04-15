@@ -5,6 +5,18 @@
 These are hard rules for any change to this repo. They apply to humans
 and agents equally, and they override convenience.
 
+- **Do not adjust the host environment directly without
+  permission.** "Host environment" means anything outside this repo
+  checkout: the operator's `ssh-agent` (do not spawn new agents,
+  `ssh-add` keys, or touch `$SSH_AUTH_SOCK`), their `~/.ssh/`
+  contents, systemd user units, docker/podman state that predates
+  the session, mounted volumes, running processes, or files under
+  `$HOME` outside the repo. If a task needs a host-side change
+  (generating a key, starting a container, modifying an env var),
+  ask first and wait for an explicit go-ahead. Reversible, sandboxed
+  actions inside the repo checkout or under `/tmp` do not need
+  permission; the line is "would this still matter if my session
+  ended right now?".
 - **Never force push.** `git push --force` and `git push --force-with-lease`
   are not allowed on any branch — main or feature. If history is wrong,
   fix forward with a new commit. The only exception is an explicit,

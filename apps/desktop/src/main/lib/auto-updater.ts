@@ -2,10 +2,12 @@ import { EventEmitter } from "node:events";
 import { arch as osArch, platform as osPlatform } from "node:os";
 import { app, dialog } from "electron";
 import { autoUpdater } from "electron-updater";
+import { getProcessEnvWithShellPath } from "lib/trpc/routers/workspaces/utils/shell-env";
 import { env } from "main/env.main";
 import { setSkipQuitConfirmation } from "main/index";
 import { AUTO_UPDATE_STATUS, type AutoUpdateStatus } from "shared/auto-update";
 import { PLATFORM } from "shared/constants";
+import { applyAuthHeader, resolveGithubFeedToken } from "./auto-updater-auth";
 import { getFeedUrlForTarget } from "./auto-updater-feed";
 
 // electron-updater's internal cache only self-invalidates when the remote
@@ -66,6 +68,22 @@ let currentStatus: AutoUpdateStatus = AUTO_UPDATE_STATUS.IDLE;
 let currentVersion: string | undefined;
 let isDismissed = false;
 
+// Cached GitHub token for the update feed. Resolved once at
+// setupAutoUpdater() time and refreshed on every checkForUpdates*()
+// call so a token added to ~/.zshrc / ~/.bashrc after startup takes
+// effect on the next check without requiring an app restart.
+let cachedFeedAuthToken: string | null = null;
+
+async function refreshFeedAuthToken(): Promise<void> {
+	cachedFeedAuthToken = await resolveGithubFeedToken(
+		getProcessEnvWithShellPath,
+	);
+	autoUpdater.requestHeaders = applyAuthHeader(
+		autoUpdater.requestHeaders,
+		cachedFeedAuthToken,
+	);
+}
+
 function emitStatus(
 	status: AutoUpdateStatus,
 	version?: string,
@@ -109,15 +127,17 @@ export function checkForUpdates(): void {
 	}
 	isDismissed = false;
 	emitStatus(AUTO_UPDATE_STATUS.CHECKING);
-	autoUpdater.checkForUpdates().catch((error) => {
-		if (isNetworkError(error)) {
-			console.info("[auto-updater] Network unavailable, will retry later");
-			emitStatus(AUTO_UPDATE_STATUS.IDLE);
-			return;
-		}
-		console.error("[auto-updater] Failed to check for updates:", error);
-		emitStatus(AUTO_UPDATE_STATUS.ERROR, undefined, error.message);
-	});
+	void refreshFeedAuthToken()
+		.then(() => autoUpdater.checkForUpdates())
+		.catch((error) => {
+			if (isNetworkError(error)) {
+				console.info("[auto-updater] Network unavailable, will retry later");
+				emitStatus(AUTO_UPDATE_STATUS.IDLE);
+				return;
+			}
+			console.error("[auto-updater] Failed to check for updates:", error);
+			emitStatus(AUTO_UPDATE_STATUS.ERROR, undefined, error.message);
+		});
 }
 
 export function checkForUpdatesInteractive(): void {
@@ -141,8 +161,8 @@ export function checkForUpdatesInteractive(): void {
 	isDismissed = false;
 	emitStatus(AUTO_UPDATE_STATUS.CHECKING);
 
-	autoUpdater
-		.checkForUpdates()
+	void refreshFeedAuthToken()
+		.then(() => autoUpdater.checkForUpdates())
 		.then((result) => {
 			if (
 				!result?.updateInfo ||
@@ -225,6 +245,16 @@ export function setupAutoUpdater(): void {
 	console.info(
 		`[auto-updater] Initialized: version=${app.getVersion()}, platform=${osPlatform()}, arch=${osArch()}, feedURL=${UPDATE_FEED_URL}`,
 	);
+
+	// Best-effort token resolution at startup so the first scheduled
+	// check already carries Authorization. `checkForUpdates*()` also
+	// refreshes per-call, so a token exported after startup is picked
+	// up without a restart.
+	void refreshFeedAuthToken().then(() => {
+		console.info(
+			`[auto-updater] GitHub token for feed: ${cachedFeedAuthToken === null ? "none" : "present"}`,
+		);
+	});
 
 	autoUpdater.on("error", (error) => {
 		if (isNetworkError(error)) {

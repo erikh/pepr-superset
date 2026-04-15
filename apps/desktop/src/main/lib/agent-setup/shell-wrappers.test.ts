@@ -37,7 +37,11 @@ function quoteShellLiteral(value: string): string {
 
 function isZshAvailable(): boolean {
 	try {
-		execFileSync("zsh", ["-lc", "exit 0"], { stdio: "ignore" });
+		// `-c`, not `-lc`: a login shell would source the user's .zprofile /
+		// .zlogin, which can invoke things like `keychain` that prompt for
+		// ssh key passphrases. The probe only needs to know zsh exists and
+		// runs; it must not drag the developer's login environment in.
+		execFileSync("zsh", ["-c", "exit 0"], { stdio: "ignore" });
 		return true;
 	} catch (error) {
 		const errorCode =

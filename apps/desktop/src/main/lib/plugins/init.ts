@@ -7,8 +7,8 @@
 import { PluginConfigStore } from "./config-store";
 import { registerBuiltInDefaults } from "./defaults";
 import {
-	type LoadPluginsResult,
 	getPluginsDir,
+	type LoadPluginsResult,
 	loadPluginsFromDir,
 } from "./loader";
 import { getRegistry } from "./registry";

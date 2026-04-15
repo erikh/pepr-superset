@@ -176,13 +176,15 @@ const SECTION_GROUPS: SectionGroup[] = [
 export function GeneralSettings({ matchCounts }: GeneralSettingsProps) {
 	const matchRoute = useMatchRoute();
 	const { data: platform } = electronTrpc.window.getPlatform.useQuery();
-	const { data: pluginConfigList } =
-		electronTrpc.pluginConfig.list.useQuery(undefined, {
+	const { data: pluginConfigList } = electronTrpc.pluginConfig.list.useQuery(
+		undefined,
+		{
 			// The plugin config tRPC endpoint is lightweight and changes
 			// only on plugin install / uninstall (both require a restart),
 			// so a single fetch per mount is sufficient.
 			staleTime: 30_000,
-		});
+		},
+	);
 	const isMac = platform === "darwin";
 	const hasPluginConfigs = (pluginConfigList?.plugins.length ?? 0) > 0;
 

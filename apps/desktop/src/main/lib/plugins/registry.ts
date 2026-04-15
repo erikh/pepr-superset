@@ -2,7 +2,8 @@ import type {
 	HookArgs,
 	HookHandler,
 	HookName,
-	HookResult,
+	HookNext,
+	HookReturn,
 	PluginAPI,
 	PluginConfigAPI,
 	PluginContext,
@@ -14,9 +15,7 @@ interface RegisteredHandler {
 	handler: HookHandler<HookName>;
 }
 
-type DefaultImpl<K extends HookName> = (
-	args: HookArgs<K>,
-) => Promise<HookResult<K>>;
+type DefaultImpl<K extends HookName> = (args: HookArgs<K>) => HookReturn<K>;
 
 /**
  * Central registry for plugin hook chains.
@@ -48,30 +47,31 @@ export class HookRegistry {
 		this.chains.set(name, list);
 	}
 
-	async dispatch<K extends HookName>(
-		name: K,
-		args: HookArgs<K>,
-	): Promise<HookResult<K>> {
+	dispatch<K extends HookName>(name: K, args: HookArgs<K>): HookReturn<K> {
 		const chain = this.chains.get(name) ?? [];
 		const defaultImpl = this.defaults.get(name) as DefaultImpl<K> | undefined;
 
+		// The conditional `HookReturn<K>` (void vs. result-typed) doesn't
+		// narrow across generic function bodies, so we carry `next` as
+		// an unknown-return arrow and cast at the call sites. Handlers
+		// and defaults still see the properly-typed `HookNext<K>`.
 		let index = 0;
-		const next = async (
-			currentArgs: HookArgs<K> = args,
-		): Promise<HookResult<K>> => {
+		const nextUntyped = (currentArgs: HookArgs<K> = args): unknown => {
 			if (index < chain.length) {
 				const entry = chain[index];
 				index += 1;
 				const handler = entry.handler as unknown as HookHandler<K>;
-				return handler(currentArgs, next);
+				return handler(currentArgs, nextUntyped as unknown as HookNext<K>);
 			}
 			if (defaultImpl) {
 				return defaultImpl(currentArgs);
 			}
-			throw new Error(`No default impl registered for hook "${String(name)}"`);
+			return Promise.reject(
+				new Error(`No default impl registered for hook "${String(name)}"`),
+			);
 		};
 
-		return next(args);
+		return nextUntyped(args) as HookReturn<K>;
 	}
 
 	hasDefault(name: HookName): boolean {
@@ -108,10 +108,7 @@ export class HookRegistry {
 	): PluginAPI {
 		const api: PluginAPI = {
 			context,
-			registerHook: <K extends HookName>(
-				name: K,
-				handler: HookHandler<K>,
-			) => {
+			registerHook: <K extends HookName>(name: K, handler: HookHandler<K>) => {
 				this.register(context.pluginName, name, handler);
 			},
 			log: (...args: unknown[]) => {

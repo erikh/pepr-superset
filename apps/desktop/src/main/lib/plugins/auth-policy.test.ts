@@ -14,13 +14,9 @@
 //      dispatcher, this test fails).
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type {
-	HookName,
-	PluginAPI,
-	SupersetHooks,
-} from "@pepr-ai/superset-plugin-api";
+import type { HookName, PluginAPI } from "@pepr-ai/superset-plugin-api";
 import { HookRegistry } from "./registry";
 
 describe("pepr-ai auth-policy guardrails (see PEPR.md)", () => {
@@ -97,10 +93,7 @@ describe("pepr-ai auth-policy guardrails (see PEPR.md)", () => {
 		// must not reference the plugin registry, the plugin-api, or the
 		// plugins/defaults module. If any such reference appears, someone
 		// has wired auth through a hook dispatcher, which the policy forbids.
-		const authDir = join(
-			__dirname,
-			"../../../lib/trpc/routers/auth",
-		);
+		const authDir = join(__dirname, "../../../lib/trpc/routers/auth");
 
 		const forbidden = [
 			"main/lib/plugins/registry",

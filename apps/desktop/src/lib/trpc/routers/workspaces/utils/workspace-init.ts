@@ -1,5 +1,5 @@
-import { projects, workspaces, worktrees } from "@superset/local-db";
 import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
+import { projects, workspaces, worktrees } from "@superset/local-db";
 import { eq } from "drizzle-orm";
 import { track } from "main/lib/analytics";
 import { localDb } from "main/lib/local-db";
@@ -15,6 +15,7 @@ function resolveWorkspaceContext(workspaceId: string): WorkspaceContext {
 	const row = localDb
 		.select({
 			id: workspaces.id,
+			worktreeId: workspaces.worktreeId,
 			transport: workspaces.transport,
 			transportHost: workspaces.transportHost,
 		})
@@ -22,14 +23,21 @@ function resolveWorkspaceContext(workspaceId: string): WorkspaceContext {
 		.where(eq(workspaces.id, workspaceId))
 		.get();
 	if (!row) {
-		return { id: workspaceId, transport: "local", transportHost: null };
+		return {
+			id: workspaceId,
+			worktreeId: null,
+			transport: "local",
+			transportHost: null,
+		};
 	}
 	return {
 		id: row.id,
+		worktreeId: row.worktreeId,
 		transport: row.transport,
 		transportHost: row.transportHost,
 	};
 }
+
 import { attemptWorkspaceAutoRenameFromPrompt } from "./ai-name";
 import { resolveWorkspaceBaseBranch } from "./base-branch";
 import { getBranchBaseConfig, setBranchBaseConfig } from "./base-branch-config";

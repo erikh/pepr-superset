@@ -11,6 +11,7 @@
 			"!**/drizzle",
 			"!**/*.template.js",
 			"!**/*.template.sh",
+			"!**/.claude/settings.local.json",
 			"!apps/mobile/uniwind-types.d.ts"
 		]
 	},

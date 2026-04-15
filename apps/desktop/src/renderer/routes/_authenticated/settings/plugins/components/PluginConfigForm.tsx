@@ -167,17 +167,18 @@ export function PluginConfigForm({ pkg }: PluginConfigFormProps) {
 				</div>
 			</div>
 
-			{!encryptionAvailable && entry.schema.some((f) => f.type === "secret") && (
-				<Alert variant="destructive">
-					<HiOutlineExclamationTriangle className="h-4 w-4" />
-					<AlertTitle>Secure storage is unavailable</AlertTitle>
-					<AlertDescription>
-						Secrets for this plugin will be stored in plaintext on disk. Install
-						a keyring service (libsecret / kwallet / Keychain) or run Superset
-						from a graphical session to enable encryption.
-					</AlertDescription>
-				</Alert>
-			)}
+			{!encryptionAvailable &&
+				entry.schema.some((f) => f.type === "secret") && (
+					<Alert variant="destructive">
+						<HiOutlineExclamationTriangle className="h-4 w-4" />
+						<AlertTitle>Secure storage is unavailable</AlertTitle>
+						<AlertDescription>
+							Secrets for this plugin will be stored in plaintext on disk.
+							Install a keyring service (libsecret / kwallet / Keychain) or run
+							Superset from a graphical session to enable encryption.
+						</AlertDescription>
+					</Alert>
+				)}
 
 			{restartRequired && (
 				<Alert>
@@ -209,7 +210,9 @@ export function PluginConfigForm({ pkg }: PluginConfigFormProps) {
 						<div key={field.key} className="flex flex-col gap-1.5">
 							<Label htmlFor={`plugin-field-${field.key}`} className="text-sm">
 								{field.label}
-								{field.required && <span className="text-red-500 ml-0.5">*</span>}
+								{field.required && (
+									<span className="text-red-500 ml-0.5">*</span>
+								)}
 							</Label>
 							{description && (
 								<p className="text-xs text-muted-foreground">{description}</p>
@@ -220,7 +223,9 @@ export function PluginConfigForm({ pkg }: PluginConfigFormProps) {
 									id={`plugin-field-${field.key}`}
 									type="text"
 									placeholder={field.placeholder}
-									value={typeof value === "string" ? value : (value ?? "").toString()}
+									value={
+										typeof value === "string" ? value : (value ?? "").toString()
+									}
 									onChange={(e) => onChange(field, e.target.value)}
 								/>
 							)}
@@ -294,7 +299,10 @@ export function PluginConfigForm({ pkg }: PluginConfigFormProps) {
 			</div>
 
 			<div className="flex items-center gap-2 pt-2 border-t">
-				<Button onClick={onSave} disabled={!isDirty || updateMutation.isPending}>
+				<Button
+					onClick={onSave}
+					disabled={!isDirty || updateMutation.isPending}
+				>
 					{updateMutation.isPending ? "Saving…" : "Save changes"}
 				</Button>
 				<Button

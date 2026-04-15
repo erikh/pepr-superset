@@ -67,6 +67,13 @@ export type ConfigValue =
 // "local", transportHost: null}` so plugins fall through.
 export interface WorkspaceContext {
 	id: string;
+	/** The worktree row this workspace belongs to, if any. Plugins
+	 *  that scope persistent remote state (e.g. a tmux session on a
+	 *  wsh host) to the worktree level use this instead of `id`, so
+	 *  multiple workspace rows pointing at the same worktree share
+	 *  the same server-side state. Null for branch-type workspaces
+	 *  that have no dedicated worktree. */
+	worktreeId: string | null;
 	transport: string;
 	transportHost: string | null;
 }

@@ -1,11 +1,11 @@
 import { EventEmitter } from "node:events";
 import type { PtyHandle, WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import { workspaces } from "@superset/local-db";
+import { getWorkspaceTerminalContext } from "lib/trpc/routers/terminal/utils/workspace-terminal-context";
 import { track } from "main/lib/analytics";
 import { appState } from "main/lib/app-state";
 import { localDb } from "main/lib/local-db";
 import { getRegistry } from "main/lib/plugins/registry";
-import { getWorkspaceTerminalContext } from "lib/trpc/routers/terminal/utils/workspace-terminal-context";
 import { HistoryReader, truncateUtf8ToLastBytes } from "../../terminal-history";
 import {
 	disposeTerminalHostClient,
@@ -399,12 +399,14 @@ export class DaemonTerminalManager extends EventEmitter {
 				: null;
 			const wsTransport = wsCtx?.workspace?.transport ?? "local";
 			const wsTransportHost = wsCtx?.workspace?.transportHost ?? null;
+			const wsWorktreeId = wsCtx?.workspace?.worktreeId ?? null;
 			if (wsTransport !== "local") {
 				return await this.createOrAttachViaPlugin({
 					params,
 					signal,
 					workspaceCtx: {
 						id: workspaceId,
+						worktreeId: wsWorktreeId,
 						transport: wsTransport,
 						transportHost: wsTransportHost,
 					},
@@ -870,14 +872,12 @@ export class DaemonTerminalManager extends EventEmitter {
 		const pluginHandle = this.pluginSessions.get(paneId);
 		if (pluginHandle !== undefined) {
 			try {
-				void Promise.resolve(pluginHandle.resize(cols, rows)).catch(
-					(error) => {
-						console.warn(
-							`[DaemonTerminalManager] Plugin resize failed for ${paneId}:`,
-							error,
-						);
-					},
-				);
+				void Promise.resolve(pluginHandle.resize(cols, rows)).catch((error) => {
+					console.warn(
+						`[DaemonTerminalManager] Plugin resize failed for ${paneId}:`,
+						error,
+					);
+				});
 			} catch (error) {
 				console.warn(
 					`[DaemonTerminalManager] Plugin resize threw synchronously for ${paneId}:`,
@@ -918,14 +918,14 @@ export class DaemonTerminalManager extends EventEmitter {
 		const pluginHandle = this.pluginSessions.get(paneId);
 		if (pluginHandle !== undefined) {
 			try {
-				void Promise.resolve(
-					pluginHandle.kill(signal as NodeJS.Signals),
-				).catch((error) => {
-					console.warn(
-						`[DaemonTerminalManager] Plugin signal ${signal} failed for ${paneId}:`,
-						error,
-					);
-				});
+				void Promise.resolve(pluginHandle.kill(signal as NodeJS.Signals)).catch(
+					(error) => {
+						console.warn(
+							`[DaemonTerminalManager] Plugin signal ${signal} failed for ${paneId}:`,
+							error,
+						);
+					},
+				);
 			} catch (error) {
 				console.warn(
 					`[DaemonTerminalManager] Plugin signal ${signal} threw synchronously for ${paneId}:`,

@@ -75,7 +75,7 @@ const pickWorkspaceColor = (() => {
  */
 function isCanaryBuild(): boolean {
 	const components = prerelease(app.getVersion());
-	return components !== null && components.includes("canary");
+	return components?.includes("canary") ?? false;
 }
 
 /**

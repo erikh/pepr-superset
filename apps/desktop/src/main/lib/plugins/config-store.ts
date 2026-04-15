@@ -77,7 +77,7 @@ export interface EffectiveConfig {
  * slashes so everything lives directly under `settings/`.
  */
 function sanitizePkg(pkg: string): string {
-	return pkg.replace(/[\/]/g, "__");
+	return pkg.replace(/[/]/g, "__");
 }
 
 function hasEncryption(): boolean {
@@ -287,9 +287,7 @@ export class PluginConfigStore {
  * snapshot. The snapshot is captured once at load time and is read-only
  * for the lifetime of the process — live reloads are deferred to V2.
  */
-export function buildPluginConfigAPI(
-	values: PluginConfigValues,
-): {
+export function buildPluginConfigAPI(values: PluginConfigValues): {
 	get: (key: string) => PluginConfigValue;
 	getAll: () => PluginConfigValues;
 } {

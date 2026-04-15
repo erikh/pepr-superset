@@ -1,13 +1,14 @@
-import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { HookRegistry } from "./registry";
+import { join } from "node:path";
+import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import { getPluginsDir, loadPluginsFromDir } from "./loader";
+import { HookRegistry } from "./registry";
 
 const TEST_WS: WorkspaceContext = {
 	id: "test-workspace",
+	worktreeId: null,
 	transport: "local",
 	transportHost: null,
 };
@@ -20,7 +21,11 @@ function makeTmpDir(name: string): string {
 	return dir;
 }
 
-function installFixture(pluginsDir: string, fixtureName: string, pkgName: string): void {
+function installFixture(
+	pluginsDir: string,
+	fixtureName: string,
+	pkgName: string,
+): void {
 	const nmDir = join(pluginsDir, "node_modules");
 	mkdirSync(nmDir, { recursive: true });
 	// For scoped packages we need the scope subdir.
@@ -106,7 +111,11 @@ describe("plugin loader", () => {
 		registry.setDefault("config:get", async () => "default-token");
 		await loadPluginsFromDir(pluginsDir, registry);
 
-		const token = await registry.dispatch("config:get", { workspace: TEST_WS, repoPath: "/r", key: "k" });
+		const token = await registry.dispatch("config:get", {
+			workspace: TEST_WS,
+			repoPath: "/r",
+			key: "k",
+		});
 		expect(token).toBe("token-from-plugin");
 	});
 

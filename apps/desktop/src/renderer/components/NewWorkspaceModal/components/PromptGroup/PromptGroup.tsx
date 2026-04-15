@@ -1053,6 +1053,8 @@ ${sanitizeText(truncatedBody)}`;
 			utils,
 			workspaceName,
 			workspaceNameEdited,
+			draft.transport,
+			draft.transportHost,
 		],
 	);
 

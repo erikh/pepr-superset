@@ -13,8 +13,8 @@
 //     register(api: PluginAPI): void | Promise<void>
 //   }
 
-import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type {
@@ -168,10 +168,8 @@ export async function loadPluginsFromDir(
 			// which case we fall back to the declared defaults.
 			const schema = plugin.configSchema ?? null;
 			let secretsSet: Record<string, boolean> = {};
-			const nonSecretValues: Record<
-				string,
-				string | number | boolean | null
-			> = {};
+			const nonSecretValues: Record<string, string | number | boolean | null> =
+				{};
 			const apiExtras: Parameters<typeof registry.apiFor>[1] = {};
 			if (schema !== null) {
 				const effective =

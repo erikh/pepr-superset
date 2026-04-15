@@ -143,9 +143,7 @@ export function PluginsSettings() {
 					<HiOutlineArrowPath className="h-4 w-4" />
 					<AlertTitle>Restart required</AlertTitle>
 					<AlertDescription className="flex items-center justify-between gap-3">
-						<span>
-							Plugin changes take effect after Superset is restarted.
-						</span>
+						<span>Plugin changes take effect after Superset is restarted.</span>
 						<Button
 							size="sm"
 							onClick={() => restartMutation.mutate()}

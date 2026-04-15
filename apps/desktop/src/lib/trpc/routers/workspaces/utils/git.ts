@@ -4,8 +4,8 @@ import { mkdir, rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
-import { getRegistry } from "main/lib/plugins/registry";
 import type { BranchPrefixMode } from "@superset/local-db";
+import { getRegistry } from "main/lib/plugins/registry";
 
 // Synthetic "local" workspace context for callers that dispatch
 // worktree/repo hooks without a specific workspace in hand (e.g.
@@ -14,9 +14,11 @@ import type { BranchPrefixMode } from "@superset/local-db";
 // synthetic-local dispatches never route to a plugin.
 const LOCAL_WORKSPACE_CONTEXT: WorkspaceContext = {
 	id: "",
+	worktreeId: null,
 	transport: "local",
 	transportHost: null,
 };
+
 import friendlyWords from "friendly-words";
 import {
 	sanitizeAuthorPrefix,

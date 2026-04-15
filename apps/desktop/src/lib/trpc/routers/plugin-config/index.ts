@@ -49,77 +49,75 @@ export const createPluginConfigRouter = () => {
 			};
 		}),
 
-		update: publicProcedure
-			.input(updateInput)
-			.mutation(({ input }) => {
-				const store = getConfigStore();
-				if (store === null) {
-					throw new TRPCError({
-						code: "INTERNAL_SERVER_ERROR",
-						message: "plugin config store is not initialized",
-					});
-				}
+		update: publicProcedure.input(updateInput).mutation(({ input }) => {
+			const store = getConfigStore();
+			if (store === null) {
+				throw new TRPCError({
+					code: "INTERNAL_SERVER_ERROR",
+					message: "plugin config store is not initialized",
+				});
+			}
 
-				const loadResult = getLoadResult();
-				const loaded = (loadResult?.loaded ?? []).find(
-					(entry) => entry.name === input.pkg,
-				);
-				if (loaded === undefined || loaded.configSchema === null) {
-					throw new TRPCError({
-						code: "NOT_FOUND",
-						message: `plugin ${input.pkg} is not loaded or has no configSchema`,
-					});
-				}
+			const loadResult = getLoadResult();
+			const loaded = (loadResult?.loaded ?? []).find(
+				(entry) => entry.name === input.pkg,
+			);
+			if (loaded === undefined || loaded.configSchema === null) {
+				throw new TRPCError({
+					code: "NOT_FOUND",
+					message: `plugin ${input.pkg} is not loaded or has no configSchema`,
+				});
+			}
 
-				const field: PluginConfigField | undefined = loaded.configSchema.find(
-					(f) => f.key === input.key,
-				);
-				if (field === undefined) {
+			const field: PluginConfigField | undefined = loaded.configSchema.find(
+				(f) => f.key === input.key,
+			);
+			if (field === undefined) {
+				throw new TRPCError({
+					code: "BAD_REQUEST",
+					message: `unknown config key ${input.key} for plugin ${input.pkg}`,
+				});
+			}
+
+			// Secret semantics: empty string is rejected, null clears.
+			if (field.type === "secret") {
+				if (input.value !== null && typeof input.value !== "string") {
 					throw new TRPCError({
 						code: "BAD_REQUEST",
-						message: `unknown config key ${input.key} for plugin ${input.pkg}`,
+						message: `secret field ${input.key} must be a string or null`,
 					});
 				}
-
-				// Secret semantics: empty string is rejected, null clears.
-				if (field.type === "secret") {
-					if (input.value !== null && typeof input.value !== "string") {
-						throw new TRPCError({
-							code: "BAD_REQUEST",
-							message: `secret field ${input.key} must be a string or null`,
-						});
-					}
-					if (input.value === "") {
-						throw new TRPCError({
-							code: "BAD_REQUEST",
-							message: `secret field ${input.key}: send null to clear, not an empty string`,
-						});
-					}
+				if (input.value === "") {
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message: `secret field ${input.key}: send null to clear, not an empty string`,
+					});
 				}
+			}
 
-				store.saveField(input.pkg, field, input.value as PluginConfigValue);
+			store.saveField(input.pkg, field, input.value as PluginConfigValue);
 
-				// Mutate the in-memory load result so subsequent `list`
-				// queries reflect the change without an app restart. The
-				// plugin's own view of the config is still frozen until
-				// restart (V1 limitation), which the renderer surfaces.
-				if (field.type === "secret") {
-					loaded.secretsSet = {
-						...loaded.secretsSet,
-						[field.key]: input.value !== null,
-					};
-				} else {
-					loaded.nonSecretValues = {
-						...loaded.nonSecretValues,
-						[field.key]:
-							input.value === null
-								? (field.default ?? null)
-								: (input.value as PluginConfigValue),
-					};
-				}
+			// Mutate the in-memory load result so subsequent `list`
+			// queries reflect the change without an app restart. The
+			// plugin's own view of the config is still frozen until
+			// restart (V1 limitation), which the renderer surfaces.
+			if (field.type === "secret") {
+				loaded.secretsSet = {
+					...loaded.secretsSet,
+					[field.key]: input.value !== null,
+				};
+			} else {
+				loaded.nonSecretValues = {
+					...loaded.nonSecretValues,
+					[field.key]:
+						input.value === null
+							? (field.default ?? null)
+							: (input.value as PluginConfigValue),
+				};
+			}
 
-				return { ok: true as const, restartRequired: true as const };
-			}),
+			return { ok: true as const, restartRequired: true as const };
+		}),
 	});
 };
 

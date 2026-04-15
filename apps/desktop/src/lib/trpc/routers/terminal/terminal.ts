@@ -192,7 +192,20 @@ export const createTerminalRouter = () => {
 						});
 					}
 					console.error("[Terminal Router] createOrAttach ERROR:", error);
-					throw error;
+					// Wrap unclassified errors (e.g. pty:spawn plugin failures —
+					// ssh-agent missing, remote host unreachable, etc.) as a
+					// TRPCError so the renderer surfaces the underlying message
+					// as a visible toast instead of "an unknown error occurred".
+					if (error instanceof TRPCError) {
+						throw error;
+					}
+					const message =
+						error instanceof Error ? error.message : String(error);
+					throw new TRPCError({
+						code: "INTERNAL_SERVER_ERROR",
+						message,
+						cause: error instanceof Error ? error : undefined,
+					});
 				}
 			}),
 

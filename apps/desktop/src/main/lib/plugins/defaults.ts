@@ -9,6 +9,7 @@ import {
 	removeWorktreeLocal,
 } from "../../../lib/trpc/routers/workspaces/utils/git";
 import { getSimpleGitWithShellPath } from "../../../lib/trpc/routers/workspaces/utils/git-client";
+import { spawnLocalPtyViaTerminalHost } from "../terminal-host/spawn-local";
 import type { HookRegistry } from "./registry";
 
 export function registerBuiltInDefaults(registry: HookRegistry): void {
@@ -42,13 +43,13 @@ export function registerBuiltInDefaults(registry: HookRegistry): void {
 	// NOTE: Superset's platform auth layer is not exposed to plugins. See
 	// PEPR.md for the rationale. Do not register `auth:*` defaults here.
 
-	// PTY: structural support only. Plugins that want to intercept PTY must
-	// fully implement pty:spawn and return a handle that satisfies PtyHandle.
-	registry.setDefault("pty:spawn", async () => {
-		throw new Error(
-			"pty:spawn has no default implementation; a plugin must handle it.",
-		);
-	});
+	// PTY: the built-in default drives Superset's local terminal-host
+	// daemon. Plugins that back a non-local transport override this by
+	// self-selecting on `args.workspace.transport` and returning their
+	// own PtyHandle; plugins that just want to observe local PTY
+	// activity can call `next(args)` to get the default handle and
+	// compose on top of it.
+	registry.setDefault("pty:spawn", spawnLocalPtyViaTerminalHost);
 
 	// Config KV: default is "not found"; plugins may redirect to a remote store.
 	registry.setDefault("config:get", async () => undefined);

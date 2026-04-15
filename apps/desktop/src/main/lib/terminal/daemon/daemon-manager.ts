@@ -12,7 +12,11 @@ import {
 	getTerminalHostClient,
 	type TerminalHostClient,
 } from "../../terminal-host/client";
-import type { ListSessionsResponse } from "../../terminal-host/types";
+import { DaemonPtyHandle } from "../../terminal-host/spawn-local";
+import type {
+	CreateOrAttachResponse,
+	ListSessionsResponse,
+} from "../../terminal-host/types";
 import { raceWithAbort, throwIfAborted } from "../abort";
 import { buildTerminalEnv, getDefaultShell } from "../env";
 import { TerminalKilledError } from "../errors";
@@ -187,6 +191,10 @@ export class DaemonTerminalManager extends EventEmitter {
 	}
 
 	private setupClientEventHandlers(): void {
+		// Daemon-side bookkeeping for incoming data. The actual
+		// `data:${paneId}` emission is wired through the DaemonPtyHandle
+		// returned by the `pty:spawn` default handler, so local and
+		// plugin-backed panes use the same per-handle event path.
 		this.client.on("data", (sessionId: string, data: string) => {
 			const paneId = sessionId;
 			if (DEBUG_TERMINAL) {
@@ -196,47 +204,22 @@ export class DaemonTerminalManager extends EventEmitter {
 				);
 			}
 
-			const session = this.sessions.get(paneId);
-			if (session) {
-				session.lastActive = Date.now();
-			}
-
 			portManager.checkOutputForHint(data, paneId);
 			this.historyManager.writeToHistory(paneId, data, () =>
 				this.sessions.get(paneId),
 			);
-			this.emit(`data:${paneId}`, data);
 		});
 
+		// Daemon-side bookkeeping for exit. History flush and daemon
+		// session tracking stay here; the `exit:${paneId}` / `terminalExit`
+		// emission is wired via the handle's onExit callback.
 		this.client.on(
 			"exit",
-			(sessionId: string, exitCode: number, signal?: number) => {
+			(sessionId: string, exitCode: number, _signal?: number) => {
 				const paneId = sessionId;
 				this.daemonAliveSessionIds.delete(paneId);
-
-				const session = this.sessions.get(paneId);
-				if (session) {
-					session.isAlive = false;
-					session.pid = null;
-				}
-
 				portManager.unregisterDaemonSession(paneId);
 				this.historyManager.closeHistoryWriter(paneId, exitCode);
-				const reason =
-					session?.exitReason ??
-					(this.isSessionKilled(paneId) ? "killed" : "exited");
-				if (session) {
-					session.exitReason = reason;
-				}
-				this.emit(`exit:${paneId}`, exitCode, signal, reason);
-				this.emit("terminalExit", { paneId, exitCode, signal, reason });
-
-				const timeoutId = setTimeout(() => {
-					this.sessions.delete(paneId);
-					this.cleanupTimeouts.delete(paneId);
-				}, SESSION_CLEANUP_DELAY_MS);
-				timeoutId.unref();
-				this.cleanupTimeouts.set(paneId, timeoutId);
 			},
 		);
 
@@ -389,77 +372,92 @@ export class DaemonTerminalManager extends EventEmitter {
 		try {
 			throwIfAborted(signal);
 
-			// If this workspace is tagged with a non-local transport, hand
-			// the spawn off to the plugin registry's `pty:spawn` hook. The
-			// handler is expected to return a PtyHandle whose data/exit
-			// events we re-emit through this manager's existing contract.
-			// Errors bubble up as mutation failures the renderer toasts.
+			// Build the full WorkspaceContext once; passed into the hook
+			// args so plugins can self-select on `workspace.transport`.
 			const wsCtx = workspaceId
 				? getWorkspaceTerminalContext(workspaceId)
 				: null;
 			const wsTransport = wsCtx?.workspace?.transport ?? "local";
 			const wsTransportHost = wsCtx?.workspace?.transportHost ?? null;
 			const wsWorktreeId = wsCtx?.workspace?.worktreeId ?? null;
-			if (wsTransport !== "local") {
-				return await this.createOrAttachViaPlugin({
-					params,
-					signal,
-					workspaceCtx: {
-						id: workspaceId,
-						worktreeId: wsWorktreeId,
-						transport: wsTransport,
-						transportHost: wsTransportHost,
-					},
-				});
-			}
+			const workspaceContext: WorkspaceContext = {
+				id: workspaceId,
+				worktreeId: wsWorktreeId,
+				transport: wsTransport,
+				transportHost: wsTransportHost,
+			};
+			const isLocalTransport = wsTransport === "local";
 
-			if (!skipColdRestore) {
-				const stickyRestore = this.coldRestoreInfo.get(paneId);
-				if (stickyRestore) {
-					throwIfAborted(signal);
-					return {
-						isNew: false,
-						scrollback: stickyRestore.scrollback,
-						wasRecovered: true,
-						isColdRestore: true,
-						previousCwd: stickyRestore.previousCwd,
-						snapshot: {
-							snapshotAnsi: stickyRestore.scrollback,
-							rehydrateSequences: "",
-							cwd: stickyRestore.previousCwd || null,
-							modes: {},
-							cols: stickyRestore.cols,
-							rows: stickyRestore.rows,
-							scrollbackLines: 0,
-						},
-					};
+			// Cold restore and history-based reconnection only apply to
+			// local (terminal-host daemon) sessions. Plugin-backed panes
+			// rely on server-side state (e.g. tmux on a wsh host) for
+			// reconnection and skip these branches entirely.
+			if (isLocalTransport) {
+				if (!skipColdRestore) {
+					const stickyRestore = this.coldRestoreInfo.get(paneId);
+					if (stickyRestore) {
+						throwIfAborted(signal);
+						return {
+							isNew: false,
+							scrollback: stickyRestore.scrollback,
+							wasRecovered: true,
+							isColdRestore: true,
+							previousCwd: stickyRestore.previousCwd,
+							snapshot: {
+								snapshotAnsi: stickyRestore.scrollback,
+								rehydrateSequences: "",
+								cwd: stickyRestore.previousCwd || null,
+								modes: {},
+								cols: stickyRestore.cols,
+								rows: stickyRestore.rows,
+								scrollbackLines: 0,
+							},
+						};
+					}
 				}
-			}
 
-			if (skipColdRestore) {
-				this.coldRestoreInfo.delete(paneId);
-			}
-
-			await this.ensureDaemonSessionIdsHydrated();
-			throwIfAborted(signal);
-			const daemonHasSession = this.daemonAliveSessionIds.has(paneId);
-
-			if (!daemonHasSession && !skipColdRestore) {
-				const coldRestoreResult = await this.attemptColdRestore({
-					paneId,
-					workspaceId,
-					cols,
-					rows,
-				});
-				if (coldRestoreResult) {
-					throwIfAborted(signal);
-					return coldRestoreResult;
+				if (skipColdRestore) {
+					this.coldRestoreInfo.delete(paneId);
 				}
-			}
 
-			if (!daemonHasSession && skipColdRestore) {
-				await this.historyManager.cleanupHistory(paneId, workspaceId);
+				await this.ensureDaemonSessionIdsHydrated();
 				throwIfAborted(signal);
+				const daemonHasSession = this.daemonAliveSessionIds.has(paneId);
+
+				if (!daemonHasSession && !skipColdRestore) {
+					const coldRestoreResult = await this.attemptColdRestore({
+						paneId,
+						workspaceId,
+						cols,
+						rows,
+					});
+					if (coldRestoreResult) {
+						throwIfAborted(signal);
+						return coldRestoreResult;
+					}
+				}
+
+				if (!daemonHasSession && skipColdRestore) {
+					await this.historyManager.cleanupHistory(paneId, workspaceId);
+					throwIfAborted(signal);
+				}
+			}
+
+			// Dispose any prior plugin-owned PtyHandle for this pane so a
+			// reconnect gets a fresh transport channel. The underlying
+			// server-side session (tmux, daemon PTY, etc.) survives and
+			// is reattached by the fresh dispatch.
+			const previousHandle = this.pluginSessions.get(paneId);
+			if (previousHandle !== undefined) {
+				try {
+					await Promise.resolve(previousHandle.kill("SIGHUP"));
+				} catch (error) {
+					console.warn(
+						`[DaemonTerminalManager] Failed to close previous PTY handle for ${paneId}:`,
+						error,
+					);
+				}
+				this.pluginSessions.delete(paneId);
 			}
 
 			const shell = getDefaultShell();
@@ -475,15 +473,32 @@ export class DaemonTerminalManager extends EventEmitter {
 			});
 
 			if (DEBUG_TERMINAL) {
-				console.log("[DaemonTerminalManager] Calling daemon createOrAttach:", {
-					paneId,
-					shell,
-					cwd,
-					cols,
-					rows,
-				});
+				console.log(
+					"[DaemonTerminalManager] Dispatching pty:spawn via registry:",
+					{
+						paneId,
+						transport: wsTransport,
+						shell,
+						cwd,
+						cols,
+						rows,
+					},
+				);
 			}
 
+			// Dispatch `pty:spawn` through the plugin registry. For local
+			// workspaces the built-in default handler
+			// (`spawnLocalPtyViaTerminalHost`) runs and drives the existing
+			// terminal-host daemon. For non-local transports a plugin's
+			// handler takes over and returns its own PtyHandle.
+			//
+			// Abort handling: we can't pass `signal` through the registry
+			// contract, so instead we listen for abort and issue a
+			// best-effort `cancelCreateOrAttach` to the daemon using the
+			// same `requestId`. Non-local plugins don't honour this
+			// (they have no cancel protocol yet), but the render-side
+			// attach mutation still rejects promptly because dispatch
+			// races with `raceWithAbort`.
 			const cancelDaemonRequest = () => {
 				if (!params.requestId) return;
 				void this.client
@@ -500,250 +515,183 @@ export class DaemonTerminalManager extends EventEmitter {
 			};
 			signal.addEventListener("abort", cancelDaemonRequest, { once: true });
 			throwIfAborted(signal);
-			const daemonRequest = this.client.createOrAttach(
-				{
-					sessionId: paneId,
-					requestId: params.requestId,
-					paneId,
-					tabId,
-					workspaceId,
-					workspaceName,
-					workspacePath,
-					rootPath,
-					cols,
-					rows,
-					cwd,
-					env,
-					shell,
-					command,
-				},
-				signal,
-			);
-			daemonRequest.catch(() => {});
-			const response = await raceWithAbort(daemonRequest, signal).finally(
-				() => {
-					signal.removeEventListener("abort", cancelDaemonRequest);
-				},
-			);
+
+			let handle: PtyHandle;
+			try {
+				const dispatchPromise = getRegistry().dispatch("pty:spawn", {
+					workspace: workspaceContext,
+					command: command ?? shell,
+					commandArgs: [],
+					options: {
+						cols,
+						rows,
+						cwd,
+						env,
+						paneId,
+					},
+				});
+				handle = await raceWithAbort(dispatchPromise, signal);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				console.error(
+					`[DaemonTerminalManager] pty:spawn dispatch failed for ${paneId}:`,
+					error,
+				);
+				this.emit(`error:${paneId}`, {
+					error: message,
+					code: isLocalTransport ? "PTY_SPAWN_FAILED" : "PLUGIN_SPAWN_FAILED",
+				});
+				throw error instanceof Error ? error : new Error(message);
+			} finally {
+				signal.removeEventListener("abort", cancelDaemonRequest);
+			}
 			throwIfAborted(signal);
 
-			this.daemonAliveSessionIds.add(paneId);
+			this.pluginSessions.set(paneId, handle);
 
-			const sessionCwd = response.snapshot.cwd || cwd || "";
-			const effectiveCols = response.snapshot.cols || cols;
-			const effectiveRows = response.snapshot.rows || rows;
+			// Wire data/exit events uniformly through the handle so local
+			// and plugin-backed panes use the same emitter contract.
+			handle.onData((data) => {
+				const session = this.sessions.get(paneId);
+				if (session) {
+					session.lastActive = Date.now();
+				}
+				this.emit(`data:${paneId}`, data);
+			});
 
+			handle.onExit(({ exitCode, signal: exitSignal }) => {
+				this.pluginSessions.delete(paneId);
+				const session = this.sessions.get(paneId);
+				const reason =
+					session?.exitReason ??
+					(this.isSessionKilled(paneId) ? "killed" : "exited");
+				if (session) {
+					session.isAlive = false;
+					session.pid = null;
+					session.exitReason = reason;
+				}
+				this.emit(`exit:${paneId}`, exitCode ?? 0, exitSignal, reason);
+				this.emit("terminalExit", {
+					paneId,
+					exitCode: exitCode ?? 0,
+					signal: exitSignal,
+					reason,
+				});
+
+				const timeoutId = setTimeout(() => {
+					this.sessions.delete(paneId);
+					this.cleanupTimeouts.delete(paneId);
+				}, SESSION_CLEANUP_DELAY_MS);
+				timeoutId.unref();
+				this.cleanupTimeouts.set(paneId, timeoutId);
+			});
+
+			// For the local default handler, pull session bookkeeping
+			// from the underlying CreateOrAttachResponse (snapshot,
+			// scrollback, cwd) so the renderer can rehydrate. Plugin-
+			// backed sessions don't have a snapshot — they start fresh.
 			this.cancelPendingCleanup(paneId);
 
+			if (handle instanceof DaemonPtyHandle) {
+				const response: CreateOrAttachResponse = handle.response;
+				this.daemonAliveSessionIds.add(paneId);
+
+				const sessionCwd = response.snapshot.cwd || cwd || "";
+				const effectiveCols = response.snapshot.cols || cols;
+				const effectiveRows = response.snapshot.rows || rows;
+
+				this.sessions.set(paneId, {
+					paneId,
+					workspaceId,
+					isAlive: true,
+					lastActive: Date.now(),
+					cwd: sessionCwd,
+					pid: response.pid,
+					cols: effectiveCols,
+					rows: effectiveRows,
+				});
+
+				portManager.upsertDaemonSession(paneId, workspaceId, response.pid);
+
+				const snapshotAnsi = response.snapshot.snapshotAnsi || "";
+				const snapshotAnsiBytes = Buffer.byteLength(snapshotAnsi, "utf8");
+				const initialScrollback =
+					snapshotAnsiBytes > MAX_SCROLLBACK_BYTES
+						? truncateUtf8ToLastBytes(snapshotAnsi, MAX_SCROLLBACK_BYTES)
+						: snapshotAnsi;
+
+				if (effectiveCols >= 1 && effectiveRows >= 1) {
+					this.historyManager
+						.initHistoryWriter({
+							paneId,
+							workspaceId,
+							cwd: sessionCwd,
+							cols: effectiveCols,
+							rows: effectiveRows,
+							initialScrollback,
+						})
+						.catch((error) => {
+							console.error(
+								`[DaemonTerminalManager] Failed to init history for ${paneId}:`,
+								error,
+							);
+						});
+				} else {
+					console.warn(
+						`[DaemonTerminalManager] Skipping history init for ${paneId}: invalid dimensions ${effectiveCols}x${effectiveRows}`,
+					);
+				}
+
+				return {
+					isNew: response.isNew,
+					scrollback: "",
+					wasRecovered: response.wasRecovered,
+					snapshot: {
+						snapshotAnsi: response.snapshot.snapshotAnsi,
+						rehydrateSequences: response.snapshot.rehydrateSequences,
+						cwd: response.snapshot.cwd,
+						modes: response.snapshot.modes as unknown as Record<
+							string,
+							boolean
+						>,
+						cols: response.snapshot.cols,
+						rows: response.snapshot.rows,
+						scrollbackLines: response.snapshot.scrollbackLines,
+						debug: response.snapshot.debug,
+					},
+				};
+			}
+
+			// Plugin-backed handle: no daemon snapshot. Seed the session
+			// record with the pane dimensions and return an empty result.
 			this.sessions.set(paneId, {
 				paneId,
 				workspaceId,
 				isAlive: true,
 				lastActive: Date.now(),
-				cwd: sessionCwd,
-				pid: response.pid,
-				cols: effectiveCols,
-				rows: effectiveRows,
+				cwd: cwd ?? "",
+				pid: handle.pid,
+				cols,
+				rows,
 			});
 
-			portManager.upsertDaemonSession(paneId, workspaceId, response.pid);
-
-			const snapshotAnsi = response.snapshot.snapshotAnsi || "";
-			const snapshotAnsiBytes = Buffer.byteLength(snapshotAnsi, "utf8");
-			const initialScrollback =
-				snapshotAnsiBytes > MAX_SCROLLBACK_BYTES
-					? truncateUtf8ToLastBytes(snapshotAnsi, MAX_SCROLLBACK_BYTES)
-					: snapshotAnsi;
-
-			if (effectiveCols >= 1 && effectiveRows >= 1) {
-				this.historyManager
-					.initHistoryWriter({
-						paneId,
-						workspaceId,
-						cwd: sessionCwd,
-						cols: effectiveCols,
-						rows: effectiveRows,
-						initialScrollback,
-					})
-					.catch((error) => {
-						console.error(
-							`[DaemonTerminalManager] Failed to init history for ${paneId}:`,
-							error,
-						);
-					});
-			} else {
-				console.warn(
-					`[DaemonTerminalManager] Skipping history init for ${paneId}: invalid dimensions ${effectiveCols}x${effectiveRows}`,
-				);
-			}
-
 			return {
-				isNew: response.isNew,
+				isNew: true,
 				scrollback: "",
-				wasRecovered: response.wasRecovered,
+				wasRecovered: false,
 				snapshot: {
-					snapshotAnsi: response.snapshot.snapshotAnsi,
-					rehydrateSequences: response.snapshot.rehydrateSequences,
-					cwd: response.snapshot.cwd,
-					modes: response.snapshot.modes as unknown as Record<string, boolean>,
-					cols: response.snapshot.cols,
-					rows: response.snapshot.rows,
-					scrollbackLines: response.snapshot.scrollbackLines,
-					debug: response.snapshot.debug,
+					snapshotAnsi: "",
+					rehydrateSequences: "",
+					cwd: cwd ?? null,
+					modes: {},
+					cols,
+					rows,
+					scrollbackLines: 0,
 				},
 			};
 		} finally {
 			releaseCreateOrAttach();
 		}
-	}
-
-	/**
-	 * Spawns a terminal for a workspace whose transport is served by a
-	 * plugin (e.g. @pepr-ai/superset-plugin-wsh). Dispatches the
-	 * `pty:spawn` hook via the plugin registry and wraps the returned
-	 * PtyHandle so its data / exit events feed into this manager's
-	 * existing `data:${paneId}` / `exit:${paneId}` EventEmitter
-	 * contract — the renderer `terminal.stream` subscription is
-	 * unchanged.
-	 *
-	 * Cold restore, history persistence, and terminal-host reconcile
-	 * are intentionally skipped here. For plugin-backed panes, server-
-	 * side state (e.g. a tmux session on the wsh host keyed by paneId)
-	 * is the source of truth for reconnection: a fresh dispatch runs
-	 * `tmux new-session -A -s <paneId> ...` on the remote, reattaching
-	 * the same session across window reloads.
-	 */
-	private async createOrAttachViaPlugin(opts: {
-		params: CreateSessionParams;
-		signal: AbortSignal;
-		workspaceCtx: WorkspaceContext;
-	}): Promise<SessionResult> {
-		const { params, signal, workspaceCtx } = opts;
-		const { paneId, workspaceId, cwd, command } = params;
-		const cols = params.cols ?? 80;
-		const rows = params.rows ?? 24;
-
-		throwIfAborted(signal);
-
-		// Dispose any prior PtyHandle for this pane. On reconnect, the
-		// plugin will open a fresh ssh channel that tmux-attaches to
-		// the same server-side session, so we just need to let go of
-		// the stale client-side handle first.
-		const previousHandle = this.pluginSessions.get(paneId);
-		if (previousHandle !== undefined) {
-			try {
-				await Promise.resolve(previousHandle.kill("SIGHUP"));
-			} catch (error) {
-				console.warn(
-					`[DaemonTerminalManager] Failed to close previous plugin PTY for ${paneId}:`,
-					error,
-				);
-			}
-			this.pluginSessions.delete(paneId);
-		}
-
-		const shell = getDefaultShell();
-		const env = buildTerminalEnv({
-			shell,
-			paneId,
-			tabId: params.tabId,
-			workspaceId,
-			workspaceName: params.workspaceName,
-			workspacePath: params.workspacePath,
-			rootPath: params.rootPath,
-			themeType: params.themeType,
-		});
-
-		let handle: PtyHandle;
-		try {
-			handle = await getRegistry().dispatch("pty:spawn", {
-				workspace: workspaceCtx,
-				command: command ?? shell,
-				commandArgs: [],
-				options: {
-					cols,
-					rows,
-					cwd,
-					env,
-					paneId,
-				},
-			});
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			console.error(
-				`[DaemonTerminalManager] Plugin pty:spawn failed for ${paneId}:`,
-				error,
-			);
-			// Make the error visible through the existing per-pane error
-			// channel so the renderer toast shows the plugin's message.
-			this.emit(`error:${paneId}`, {
-				error: message,
-				code: "PLUGIN_SPAWN_FAILED",
-			});
-			throw error instanceof Error ? error : new Error(message);
-		}
-
-		this.pluginSessions.set(paneId, handle);
-
-		handle.onData((data) => {
-			const session = this.sessions.get(paneId);
-			if (session) {
-				session.lastActive = Date.now();
-			}
-			this.emit(`data:${paneId}`, data);
-		});
-
-		handle.onExit(({ exitCode, signal: exitSignal }) => {
-			this.pluginSessions.delete(paneId);
-			const session = this.sessions.get(paneId);
-			if (session) {
-				session.isAlive = false;
-				session.pid = null;
-				session.exitReason = session.exitReason ?? "exited";
-			}
-			this.emit(`exit:${paneId}`, exitCode ?? 0, exitSignal, "exited");
-			this.emit("terminalExit", {
-				paneId,
-				exitCode: exitCode ?? 0,
-				signal: exitSignal,
-				reason: "exited",
-			});
-
-			const timeoutId = setTimeout(() => {
-				this.sessions.delete(paneId);
-				this.cleanupTimeouts.delete(paneId);
-			}, SESSION_CLEANUP_DELAY_MS);
-			timeoutId.unref();
-			this.cleanupTimeouts.set(paneId, timeoutId);
-		});
-
-		this.cancelPendingCleanup(paneId);
-
-		this.sessions.set(paneId, {
-			paneId,
-			workspaceId,
-			isAlive: true,
-			lastActive: Date.now(),
-			cwd: cwd ?? "",
-			pid: handle.pid,
-			cols,
-			rows,
-		});
-
-		return {
-			isNew: true,
-			scrollback: "",
-			wasRecovered: false,
-			snapshot: {
-				snapshotAnsi: "",
-				rehydrateSequences: "",
-				cwd: cwd ?? null,
-				modes: {},
-				cols,
-				rows,
-				scrollbackLines: 0,
-			},
-		};
 	}
 
 	private async attemptColdRestore({
@@ -833,21 +781,31 @@ export class DaemonTerminalManager extends EventEmitter {
 			throw new Error(`Terminal session ${paneId} not found or not alive`);
 		}
 
-		const pluginHandle = this.pluginSessions.get(paneId);
-		if (pluginHandle !== undefined) {
-			try {
-				pluginHandle.write(data);
-			} catch (error) {
-				console.warn(
-					`[DaemonTerminalManager] Plugin write failed for ${paneId}:`,
-					error,
-				);
-			}
-			session.lastActive = Date.now();
+		const handle = this.pluginSessions.get(paneId);
+		if (handle === undefined) {
+			console.warn(
+				`[DaemonTerminalManager] No PTY handle for write: paneId=${paneId}`,
+			);
 			return;
 		}
 
-		this.client.writeNoAck({ sessionId: paneId, data });
+		try {
+			const maybePromise = handle.write(data);
+			if (maybePromise !== undefined) {
+				void Promise.resolve(maybePromise).catch((error) => {
+					console.warn(
+						`[DaemonTerminalManager] write failed for ${paneId}:`,
+						error,
+					);
+				});
+			}
+		} catch (error) {
+			console.warn(
+				`[DaemonTerminalManager] write threw synchronously for ${paneId}:`,
+				error,
+			);
+		}
+		session.lastActive = Date.now();
 	}
 
 	ackColdRestore(paneId: string): void {
@@ -869,31 +827,21 @@ export class DaemonTerminalManager extends EventEmitter {
 			return;
 		}
 
-		const pluginHandle = this.pluginSessions.get(paneId);
-		if (pluginHandle !== undefined) {
+		const handle = this.pluginSessions.get(paneId);
+		if (handle !== undefined) {
 			try {
-				void Promise.resolve(pluginHandle.resize(cols, rows)).catch((error) => {
+				void Promise.resolve(handle.resize(cols, rows)).catch((error) => {
 					console.warn(
-						`[DaemonTerminalManager] Plugin resize failed for ${paneId}:`,
+						`[DaemonTerminalManager] resize failed for ${paneId}:`,
 						error,
 					);
 				});
 			} catch (error) {
 				console.warn(
-					`[DaemonTerminalManager] Plugin resize threw synchronously for ${paneId}:`,
+					`[DaemonTerminalManager] resize threw synchronously for ${paneId}:`,
 					error,
 				);
 			}
-		} else {
-			this.client.resize({ sessionId: paneId, cols, rows }).catch((error) => {
-				const errorMsg = error instanceof Error ? error.message : String(error);
-				if (!errorMsg.includes("not found")) {
-					console.error(
-						`[DaemonTerminalManager] Resize failed for ${paneId}:`,
-						error,
-					);
-				}
-			});
 		}
 
 		const session = this.sessions.get(paneId);
@@ -915,32 +863,29 @@ export class DaemonTerminalManager extends EventEmitter {
 			return;
 		}
 
-		const pluginHandle = this.pluginSessions.get(paneId);
-		if (pluginHandle !== undefined) {
-			try {
-				void Promise.resolve(pluginHandle.kill(signal as NodeJS.Signals)).catch(
-					(error) => {
-						console.warn(
-							`[DaemonTerminalManager] Plugin signal ${signal} failed for ${paneId}:`,
-							error,
-						);
-					},
-				);
-			} catch (error) {
-				console.warn(
-					`[DaemonTerminalManager] Plugin signal ${signal} threw synchronously for ${paneId}:`,
-					error,
-				);
-			}
+		const handle = this.pluginSessions.get(paneId);
+		if (handle === undefined) {
+			console.warn(
+				`[DaemonTerminalManager] No PTY handle for signal ${signal}: paneId=${paneId}`,
+			);
 			return;
 		}
 
-		this.client.signal({ sessionId: paneId, signal }).catch((error) => {
+		try {
+			void Promise.resolve(handle.kill(signal as NodeJS.Signals)).catch(
+				(error) => {
+					console.warn(
+						`[DaemonTerminalManager] signal ${signal} failed for ${paneId}:`,
+						error,
+					);
+				},
+			);
+		} catch (error) {
 			console.warn(
-				`[DaemonTerminalManager] Failed to send signal ${signal} to ${paneId}:`,
+				`[DaemonTerminalManager] signal ${signal} threw synchronously for ${paneId}:`,
 				error,
 			);
-		});
+		}
 	}
 
 	async kill(params: {
@@ -965,28 +910,28 @@ export class DaemonTerminalManager extends EventEmitter {
 			this.historyManager.closeHistoryWriter(paneId, 0);
 		}
 
-		const pluginHandle = this.pluginSessions.get(paneId);
-		if (pluginHandle !== undefined) {
-			this.pluginSessions.delete(paneId);
-			try {
-				await Promise.resolve(pluginHandle.kill("SIGTERM"));
-			} catch (error) {
-				console.warn(
-					`[DaemonTerminalManager] Plugin kill failed for ${paneId}:`,
-					error,
-				);
-			}
+		const handle = this.pluginSessions.get(paneId);
+		if (handle === undefined) {
+			// No handle — session was never registered through the
+			// unified dispatch path, or its onExit already fired. The
+			// daemon doesn't have anything to clean up that's not
+			// already covered by `recordKilledSession` + history flush.
 			return;
 		}
 
+		this.pluginSessions.delete(paneId);
 		try {
-			await this.client.kill({ sessionId: paneId, deleteHistory });
+			await Promise.resolve(handle.kill("SIGTERM"));
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			if (message.toLowerCase().includes("not found")) {
 				return;
 			}
-			throw error;
+			console.warn(`[DaemonTerminalManager] kill failed for ${paneId}:`, error);
+			// For the local default handler the underlying daemon kill
+			// flushes history; plugin handles decide their own cleanup.
+			// Don't re-throw: killed-session tombstones + close history
+			// already captured the user intent.
 		}
 	}
 
@@ -1106,7 +1051,31 @@ export class DaemonTerminalManager extends EventEmitter {
 
 				portManager.unregisterDaemonSession(paneId);
 				await this.historyManager.cleanupHistory(paneId, workspaceId);
-				await this.client.kill({ sessionId: paneId, deleteHistory: true });
+
+				const handle = this.pluginSessions.get(paneId);
+				this.pluginSessions.delete(paneId);
+				if (handle !== undefined) {
+					try {
+						await Promise.resolve(handle.kill("SIGTERM"));
+					} catch (error) {
+						const msg = error instanceof Error ? error.message : String(error);
+						if (!msg.toLowerCase().includes("not found")) {
+							throw error;
+						}
+					}
+				} else {
+					try {
+						await this.client.kill({
+							sessionId: paneId,
+							deleteHistory: true,
+						});
+					} catch (error) {
+						const msg = error instanceof Error ? error.message : String(error);
+						if (!msg.toLowerCase().includes("not found")) {
+							throw error;
+						}
+					}
+				}
 			}),
 		);
 

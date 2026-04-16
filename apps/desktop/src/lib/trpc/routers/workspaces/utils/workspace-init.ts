@@ -1,8 +1,9 @@
-import { isWshUrl, type WorkspaceContext } from "@pepr-ai/superset-plugin-api";
+import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import { projects, workspaces, worktrees } from "@superset/local-db";
 import { eq } from "drizzle-orm";
 import { track } from "main/lib/analytics";
 import { localDb } from "main/lib/local-db";
+import { matchProjectScheme } from "main/lib/plugins/project-scheme-registry";
 import { workspaceInitManager } from "main/lib/workspace-init-manager";
 import type { WorkspaceInitStep } from "shared/types/workspace-init";
 
@@ -112,7 +113,7 @@ export async function initializeWorkspaceWorktree({
 	};
 
 	const workspaceContext = resolveWorkspaceContext(workspaceId);
-	const projectIsWsh = isWshUrl(mainRepoPath);
+	const projectIsRemote = matchProjectScheme(mainRepoPath) !== null;
 
 	try {
 		await manager.acquireProjectLock(projectId);
@@ -130,12 +131,14 @@ export async function initializeWorkspaceWorktree({
 			.where(eq(projects.id, projectId))
 			.get();
 
-		// wsh:// fast path: no local filesystem, no simple-git. Branch /
-		// ref validation happens on the wsh server when WORKTREE CREATE
-		// resolves the start point; the plugin's `ensureRepoAndWorktree`
-		// also runs REPO INIT for freshly-created projects so a brand
-		// new wsh:// URL bootstraps end-to-end.
-		if (projectIsWsh) {
+		// Remote-project fast path: when a plugin-registered scheme
+		// claims `mainRepoPath`, there is no local filesystem to scan
+		// and no simple-git call can operate on the URL. All ref / branch
+		// validation happens inside the plugin's `worktree:create` handler
+		// (which typically talks to its backend over the network). Skip
+		// the local-only preflight entirely and dispatch through the
+		// plugin chain.
+		if (projectIsRemote) {
 			const compareBaseBranch = resolveWorkspaceBaseBranch({
 				workspaceBaseBranch: project?.workspaceBaseBranch,
 				defaultBranch: project?.defaultBranch,
@@ -202,7 +205,7 @@ export async function initializeWorkspaceWorktree({
 				branch,
 				base_branch: compareBaseBranch,
 				use_existing_branch: Boolean(useExistingBranch),
-				transport: "wsh",
+				transport: workspaceContext.transport,
 			});
 
 			return;

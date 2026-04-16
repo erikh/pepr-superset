@@ -1,8 +1,8 @@
-import { isWshUrl, parseWshUrl } from "@pepr-ai/superset-plugin-api";
 import { projects, workspaces, worktrees } from "@superset/local-db";
 import { and, eq, isNull, not } from "drizzle-orm";
 import { track } from "main/lib/analytics";
 import { localDb } from "main/lib/local-db";
+import { matchProjectScheme } from "main/lib/plugins/project-scheme-registry";
 import { workspaceInitManager } from "main/lib/workspace-init-manager";
 import { z } from "zod";
 import { publicProcedure, router } from "../../..";
@@ -304,23 +304,26 @@ export const createCreateProcedures = () => {
 					throw new Error(`Project ${input.projectId} not found`);
 				}
 
-				// For wsh:// projects, auto-pick the wsh transport and
-				// derive its ssh:// form from the project's URL so the
-				// caller doesn't need to explicitly choose it in the UI
-				// every time. An explicit transport/transportHost in
-				// the input still wins (manual override / test harness).
+				// For remote (plugin-owned) projects, auto-pick the plugin's
+				// transport + transportHost from its project scheme so the
+				// caller doesn't need to wire them through the UI on every
+				// create. An explicit transport/transportHost in the input
+				// still wins (manual override / test harness).
 				let resolvedTransport = input.transport;
 				let resolvedTransportHost = input.transportHost;
-				const projectIsWsh = isWshUrl(project.mainRepoPath);
-				if (resolvedTransport === undefined && projectIsWsh) {
+				const projectScheme = matchProjectScheme(project.mainRepoPath);
+				const projectIsRemote = projectScheme !== null;
+				if (resolvedTransport === undefined && projectScheme) {
 					try {
-						const parsed = parseWshUrl(project.mainRepoPath);
-						resolvedTransport = "wsh";
+						const ctx = projectScheme.deriveWorkspaceContext(
+							project.mainRepoPath,
+						);
+						resolvedTransport = ctx.transport;
 						if (
 							resolvedTransportHost === undefined ||
 							resolvedTransportHost === null
 						) {
-							resolvedTransportHost = parsed.sshUrl;
+							resolvedTransportHost = ctx.transportHost;
 						}
 					} catch {
 						// Project URL must have been malformed at persist
@@ -360,12 +363,12 @@ export const createCreateProcedures = () => {
 						);
 					}
 
-					// For wsh:// projects there is no local checkout of
-					// `mainRepoPath` to query — worktrees live on the
-					// remote and are managed by the wsh plugin. Skip the
-					// simple-git probe; any conflict on the remote is
-					// surfaced by WORKTREE CREATE on the plugin side.
-					if (!projectIsWsh) {
+					// For remote (plugin-owned) projects there is no local
+					// checkout of `mainRepoPath` to query — worktrees live
+					// on the plugin's backend. Skip the simple-git probe;
+					// any conflict on the backend is surfaced by the
+					// plugin's `worktree:create` handler.
+					if (!projectIsRemote) {
 						const existingWorktreePath = await getBranchWorktreePath({
 							mainRepoPath: project.mainRepoPath,
 							branch: existingBranchName,
@@ -378,22 +381,23 @@ export const createCreateProcedures = () => {
 					}
 				}
 
-				// wsh:// projects have no local git checkout, so any
-				// simple-git call against `project.mainRepoPath` throws
-				// synchronously with `Cannot use simple-git on a directory
-				// that does not exist`. We bypass branch enumeration, the
-				// author-prefix lookup (reads `git config user.name`), and
-				// the git-config-backed base-branch metadata. The branch
-				// name validation for useExistingBranch is handled on the
-				// wsh server when WORKTREE CREATE resolves the start point.
-				const { local, remote } = projectIsWsh
+				// Remote (plugin-owned) projects have no local git
+				// checkout, so any simple-git call against
+				// `project.mainRepoPath` throws synchronously with
+				// `Cannot use simple-git on a directory that does not
+				// exist`. We bypass branch enumeration, the author-prefix
+				// lookup (reads `git config user.name`), and the
+				// git-config-backed base-branch metadata. Branch-name
+				// validation for useExistingBranch happens inside the
+				// plugin's `worktree:create` handler.
+				const { local, remote } = projectIsRemote
 					? { local: [] as string[], remote: [] as string[] }
 					: await listBranches(project.mainRepoPath);
 				const existingBranches = [...local, ...remote];
 
 				// Resolve branch prefix using shared utility
 				let branchPrefix: string | undefined;
-				if (input.applyPrefix && !projectIsWsh) {
+				if (input.applyPrefix && !projectIsRemote) {
 					try {
 						branchPrefix = await resolveBranchPrefix(project, existingBranches);
 					} catch (error) {
@@ -410,7 +414,10 @@ export const createCreateProcedures = () => {
 
 				let branch: string;
 				if (existingBranchName) {
-					if (!projectIsWsh && !existingBranches.includes(existingBranchName)) {
+					if (
+						!projectIsRemote &&
+						!existingBranches.includes(existingBranchName)
+					) {
 						throw new Error(
 							`Branch "${existingBranchName}" does not exist. Please select an existing branch.`,
 						);
@@ -492,8 +499,8 @@ export const createCreateProcedures = () => {
 					}
 
 					// Check for external worktree (exists on disk but not tracked in DB).
-					// wsh:// projects have no local filesystem to scan.
-					if (!projectIsWsh) {
+					// Remote (plugin-owned) projects have no local filesystem to scan.
+					if (!projectIsRemote) {
 						const externalWorkspaceResult =
 							await createWorkspaceFromExternalWorktree({
 								projectId: input.projectId,
@@ -560,11 +567,11 @@ export const createCreateProcedures = () => {
 				});
 
 				// `setBranchBaseConfig` writes `git config branch.<name>.base`
-				// via simple-git, which can't operate on a wsh:// URL.
-				// Remote projects don't persist compare-base metadata in
-				// git config today — the per-workspace `baseBranch` column
+				// via simple-git, which can't operate on a plugin-owned
+				// URL. Remote projects don't persist compare-base metadata
+				// in git config — the per-workspace `baseBranch` column
 				// in `worktrees` is used instead.
-				if (!projectIsWsh) {
+				if (!projectIsRemote) {
 					await setBranchBaseConfig({
 						repoPath: project.mainRepoPath,
 						branch,

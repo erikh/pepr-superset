@@ -21,9 +21,11 @@ import type {
 	PluginConfigSchema,
 	PluginContext,
 	PluginTransport,
+	ProjectScheme,
 	SupersetPlugin,
 } from "@pepr-ai/superset-plugin-api";
 import { buildPluginConfigAPI, type PluginConfigStore } from "./config-store";
+import { registerProjectScheme } from "./project-scheme-registry";
 import type { HookRegistry } from "./registry";
 
 export interface LoadedPlugin {
@@ -42,6 +44,11 @@ export interface LoadedPlugin {
 	/** Transport declaration, if any. Plugins that set this surface as
 	 *  a selectable option in the New Workspace modal. */
 	transport: PluginTransport | null;
+	/** Project scheme declaration, if any. Plugins that set this own
+	 *  a URL scheme that appears in the renderer's "Remote URL"
+	 *  new-project tab and makes the host treat matching
+	 *  `mainRepoPath` values as remote URLs. */
+	projectScheme: ProjectScheme | null;
 }
 
 export interface FailedPlugin {
@@ -197,6 +204,10 @@ export async function loadPluginsFromDir(
 
 			await plugin.register(registry.apiFor(context, apiExtras));
 
+			if (plugin.projectScheme) {
+				registerProjectScheme(plugin.projectScheme);
+			}
+
 			result.loaded.push({
 				name: plugin.name,
 				version: plugin.version,
@@ -205,6 +216,7 @@ export async function loadPluginsFromDir(
 				secretsSet,
 				nonSecretValues,
 				transport: plugin.transport ?? null,
+				projectScheme: plugin.projectScheme ?? null,
 			});
 		} catch (error) {
 			result.failed.push({

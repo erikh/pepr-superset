@@ -193,7 +193,7 @@ terminal path is unchanged for non-plugin flows.
 `ConfigValue` is any JSON-serializable value. The built-in default for
 `config:get` returns `undefined` (so callers fall back to their own
 persistence); `config:set` is a no-op by default. Plugins that want to
-back config with a networked store (e.g., a remote KV on `wsh`) register
+back config with a networked store (e.g., a remote key-value service) register
 handlers here.
 
 ### What's NOT a hook
@@ -346,10 +346,10 @@ const result = await registry.dispatch("worktree:list", { mainRepoPath: "/r" });
 expect(result).toEqual(/* ... */);
 ```
 
-For a worked example see
-[pepr-ai/superset-plugin-wsh](https://github.com/pepr-ai/superset-plugin-wsh),
-which tests its hooks against a fake transport and tests its RESP2 codec
-against an in-process mock TCP server.
+Plugins that talk to a network backend typically test their hooks
+against a fake transport and their wire codec against an in-process
+mock server — keep unit tests in-process so they run on CI without
+external dependencies.
 
 ## Publishing plugins
 

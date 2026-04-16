@@ -27,12 +27,13 @@ interface TransportOption {
 }
 
 /**
- * Build a sensible starting ssh URL for a plugin transport from
- * whatever `pluginConfig` values the plugin exposes. Legacy
- * versions of the wsh plugin surfaced `host`/`port`/`username` as
- * configSchema fields; if any are still present we use them to
- * seed the URL input. Newer plugins won't have these fields and
- * the caller gets an empty string they can type into.
+ * Build a starting ssh:// URL for a plugin transport from whatever
+ * `host`/`port`/`username` values the plugin exposes via its
+ * configSchema. Plugins that don't surface these fields get `null`
+ * and the caller starts from an empty input. We only emit a URL
+ * when the plugin provided all three fields — falling back to a
+ * hard-coded default username would encode plugin-specific
+ * knowledge in the host.
  */
 function buildDefaultUrl(
 	values: Record<string, string | number | boolean | null> | undefined,
@@ -44,11 +45,8 @@ function buildDefaultUrl(
 		typeof values.username === "string" && values.username.length > 0
 			? values.username
 			: null;
-	if (host === null && port === null) return null;
-	const user = username ?? "wsh";
-	if (host !== null && port !== null) return `ssh://${user}@${host}:${port}`;
-	if (host !== null) return `ssh://${user}@${host}`;
-	return null;
+	if (host === null || port === null || username === null) return null;
+	return `ssh://${username}@${host}:${port}`;
 }
 
 function isValidSshUrl(value: string): boolean {
@@ -179,7 +177,7 @@ export function TransportPicker() {
 					<Input
 						id="transport-ssh-url"
 						type="text"
-						placeholder="ssh://wsh@host:port"
+						placeholder="ssh://user@host:port"
 						value={currentUrl}
 						onChange={(e) => updateDraft({ transportHost: e.target.value })}
 						className="font-mono text-xs"
@@ -187,7 +185,7 @@ export function TransportPicker() {
 					/>
 					{urlInvalid && (
 						<p className="text-[11px] text-destructive">
-							Expected an ssh:// URL, e.g. <code>ssh://wsh@127.0.0.1:22</code>
+							Expected an ssh:// URL, e.g. <code>ssh://user@127.0.0.1:22</code>
 						</p>
 					)}
 					{urlEmpty && (

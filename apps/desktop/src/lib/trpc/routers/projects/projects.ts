@@ -1,7 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { access, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { isWshUrl, parseWshUrl } from "@pepr-ai/superset-plugin-api";
 import {
 	BRANCH_PREFIX_MODES,
 	EXTERNAL_APPS,
@@ -18,6 +17,10 @@ import type { BrowserWindow } from "electron";
 import { dialog } from "electron";
 import { track } from "main/lib/analytics";
 import { localDb } from "main/lib/local-db";
+import {
+	listProjectSchemes,
+	matchProjectScheme,
+} from "main/lib/plugins/project-scheme-registry";
 import {
 	deleteProjectIcon,
 	saveProjectIconFromDataUrl,
@@ -188,14 +191,16 @@ async function ensureMainWorkspace(project: Project): Promise<void> {
 		return;
 	}
 
-	// For wsh:// projects there's no local git checkout to query, so
-	// we can't shell out to `git rev-parse --abbrev-ref HEAD`. Fall
-	// back to the project's stored `defaultBranch` instead — it was
-	// recorded at create time from the operator's UI input or the
-	// remote server's default branch discovery.
-	const branch = isWshUrl(project.mainRepoPath)
-		? project.defaultBranch
-		: await getCurrentBranch(project.mainRepoPath);
+	// For remote (plugin-owned) projects there's no local git
+	// checkout to query, so we can't shell out to
+	// `git rev-parse --abbrev-ref HEAD`. Fall back to the project's
+	// stored `defaultBranch` instead — it was recorded at create
+	// time from the operator's UI input or the plugin's default
+	// branch discovery.
+	const branch =
+		matchProjectScheme(project.mainRepoPath) !== null
+			? project.defaultBranch
+			: await getCurrentBranch(project.mainRepoPath);
 	if (!branch) {
 		console.warn(
 			`[ensureMainWorkspace] Could not determine current branch for project ${project.id}`,
@@ -1188,23 +1193,36 @@ export const createProjectsRouter = (getWindow: () => BrowserWindow | null) => {
 			}),
 
 		/**
-		 * Create a project backed by a wsh:// URL. The plugin
-		 * `@pepr-ai/superset-plugin-wsh` services the repo + worktree
-		 * hooks on the remote; Superset only stores a tracking row in
-		 * the local DB. When the URL has a non-empty path, that path
-		 * is taken as the repo location on the wsh server; otherwise
-		 * a name must be supplied and we append it to the base URL.
+		 * Lists the URL schemes registered by currently-loaded plugins.
+		 * The renderer uses this to decide whether to show the "Remote
+		 * URL" new-project tab and to supply placeholder / label text
+		 * for the scheme picker when more than one plugin registers.
 		 */
-		createFromWshUrl: publicProcedure
+		listRemoteUrlSchemes: publicProcedure.query(() => {
+			return listProjectSchemes().map((scheme) => ({
+				name: scheme.name,
+				label: scheme.label,
+				description: scheme.description,
+				urlPlaceholder: scheme.urlPlaceholder,
+			}));
+		}),
+
+		/**
+		 * Create a project from a URL claimed by a plugin-registered
+		 * project scheme. Superset itself has no knowledge of any
+		 * specific URL scheme — validation, name derivation, and
+		 * worktree-path resolution all delegate to the matching
+		 * scheme handler. The project row is a tracking record only;
+		 * no local repo is cloned, no local git state is created.
+		 * When a workspace is later created under this project, the
+		 * plugin's `worktree:create` handler drives the remote
+		 * backend (typically running an idempotent "ensure repo +
+		 * worktree" flow on fresh URLs).
+		 */
+		createFromRemoteUrl: publicProcedure
 			.input(
 				z.object({
-					url: z
-						.string()
-						.min(1)
-						.refine((val) => isWshUrl(val), {
-							message:
-								"Must be a valid wsh URL (wsh://[user@]host:port[/path])",
-						}),
+					url: z.string().trim().min(1),
 					/** Optional display/default branch. Defaults to "main". */
 					defaultBranch: z
 						.string()
@@ -1215,36 +1233,37 @@ export const createProjectsRouter = (getWindow: () => BrowserWindow | null) => {
 			)
 			.mutation(({ input }) => {
 				const mainRepoPath = input.url;
-				// Guard against the degenerate `wsh://host:port` case —
-				// we need SOME segment to use as the repo name.
-				try {
-					const parsed = parseWshUrl(mainRepoPath);
-					if (parsed.path.replace(/\/+/g, "").length === 0) {
-						throw new TRPCError({
-							code: "BAD_REQUEST",
-							message:
-								"wsh URL must include a repo path, e.g. wsh://wsh@host:22/myrepo",
-						});
-					}
-				} catch (error) {
-					if (error instanceof TRPCError) throw error;
-					const message =
-						error instanceof Error ? error.message : String(error);
-					throw new TRPCError({ code: "BAD_REQUEST", message });
+
+				const scheme = matchProjectScheme(mainRepoPath);
+				if (scheme === null) {
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message:
+							"No installed plugin claims this URL scheme. Install or enable a plugin that registers the scheme and retry.",
+					});
+				}
+
+				const validation = scheme.validate(mainRepoPath);
+				if (!validation.ok) {
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message: validation.reason,
+					});
 				}
 
 				const project = upsertProject(mainRepoPath, input.defaultBranch);
 				// Intentionally skip ensureMainWorkspace here: the first
-				// workspace creation through the New Workspace flow will
-				// trigger worktree:create → ensureRepoAndWorktree on the
-				// plugin side, which idempotently creates an empty repo
-				// on the wsh host (REPO INIT) if it isn't there yet. The
-				// local-branch auto-create is meaningless for a remote
-				// project with no checked-out working tree.
+				// workspace creation through the New Workspace flow
+				// triggers `worktree:create` on the plugin side, which
+				// is typically implemented as an idempotent "ensure repo
+				// + ensure worktree" that bootstraps a fresh backend
+				// project. The local-branch auto-create is meaningless
+				// for a remote project with no checked-out working tree.
 
 				track("project_opened", {
 					project_id: project.id,
-					method: "wsh_url",
+					method: "remote_url",
+					scheme: scheme.name,
 				});
 
 				return { project };

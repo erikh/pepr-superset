@@ -1,1 +1,1 @@
-export type NewProjectMode = "empty" | "clone" | "template" | "wsh";
+export type NewProjectMode = "empty" | "clone" | "template" | "remote";

@@ -183,7 +183,7 @@ export function PluginsSettings() {
 						</Label>
 						<Input
 							id="plugin-name"
-							placeholder="@pepr-ai/superset-plugin-wsh"
+							placeholder="@scope/superset-plugin-name"
 							value={packageName}
 							onChange={(e) => setPackageName(e.target.value)}
 							disabled={installMutation.isPending}

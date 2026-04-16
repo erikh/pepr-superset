@@ -14,8 +14,8 @@ import { electronTrpc } from "renderer/lib/electron-trpc";
 import { CloneRepoTab } from "./components/CloneRepoTab";
 import { EmptyRepoTab } from "./components/EmptyRepoTab";
 import { PathSelector } from "./components/PathSelector";
+import { RemoteUrlTab } from "./components/RemoteUrlTab";
 import { TemplateTab } from "./components/TemplateTab";
-import { WshTab } from "./components/WshTab";
 import type { NewProjectMode } from "./constants";
 
 export const Route = createFileRoute(
@@ -24,12 +24,14 @@ export const Route = createFileRoute(
 	component: NewProjectPage,
 });
 
-const OPTIONS: {
+interface NewProjectOption {
 	mode: NewProjectMode;
 	label: string;
 	description: string;
 	icon: typeof LuFolderPlus;
-}[] = [
+}
+
+const BASE_OPTIONS: NewProjectOption[] = [
 	{
 		mode: "empty",
 		label: "Empty",
@@ -48,13 +50,14 @@ const OPTIONS: {
 		description: "Start from a project template",
 		icon: LuLayoutTemplate,
 	},
-	{
-		mode: "wsh",
-		label: "Remote (wsh)",
-		description: "Create on a wsh server by URL",
-		icon: LuCloud,
-	},
 ];
+
+const REMOTE_OPTION: NewProjectOption = {
+	mode: "remote",
+	label: "Remote URL",
+	description: "Create on a plugin-registered server by URL",
+	icon: LuCloud,
+};
 
 function NewProjectPage() {
 	const [mode, setMode] = useState<NewProjectMode>("empty");
@@ -62,6 +65,13 @@ function NewProjectPage() {
 	const [parentDir, setParentDir] = useState("");
 
 	const { data: homeDir } = electronTrpc.window.getHomeDir.useQuery();
+	// Only surface the Remote URL tab if at least one plugin has
+	// registered a project scheme; otherwise the tab has nothing to
+	// do and would just show a "no plugin installed" message.
+	const { data: remoteSchemes = [] } =
+		electronTrpc.projects.listRemoteUrlSchemes.useQuery();
+	const options: NewProjectOption[] =
+		remoteSchemes.length > 0 ? [...BASE_OPTIONS, REMOTE_OPTION] : BASE_OPTIONS;
 
 	useEffect(() => {
 		if (parentDir || !homeDir) return;
@@ -84,12 +94,12 @@ function NewProjectPage() {
 					<div className="w-full flex flex-col gap-5">
 						<h1 className="text-lg font-medium text-foreground">New Project</h1>
 
-						{mode !== "wsh" && (
+						{mode !== "remote" && (
 							<PathSelector value={parentDir} onChange={setParentDir} />
 						)}
 
 						<div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-							{OPTIONS.map((option) => {
+							{options.map((option) => {
 								const selected = mode === option.mode;
 								return (
 									<button
@@ -134,7 +144,7 @@ function NewProjectPage() {
 						{mode === "template" && (
 							<TemplateTab onError={setError} parentDir={parentDir} />
 						)}
-						{mode === "wsh" && <WshTab onError={setError} />}
+						{mode === "remote" && <RemoteUrlTab onError={setError} />}
 
 						{error && (
 							<div className="w-full flex items-start gap-2 rounded-md px-4 py-3 bg-destructive/10 border border-destructive/20">

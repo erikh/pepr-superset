@@ -1,13 +1,3 @@
-export {
-	DEFAULT_WSH_USER,
-	formatWshUrl,
-	isWshUrl,
-	joinWshUrl,
-	type ParsedWshUrl,
-	parseWshUrl,
-	WSH_URL_SCHEME,
-} from "./wsh-url";
-
 // Public types and contracts for the Superset desktop plugin system.
 //
 // A Superset plugin is an npm package whose default export satisfies
@@ -37,10 +27,10 @@ export interface PtySpawnOptions {
 	cwd?: string;
 	env?: Record<string, string>;
 	/** Stable identifier for this pane/session. Plugins that back the
-	 *  PTY with a persistent remote session (e.g. tmux on a wsh host)
-	 *  use this as the session name so reconnections can reattach to
-	 *  the same running process. Optional; the local default handler
-	 *  ignores it. */
+	 *  PTY with a persistent remote session (e.g. a tmux session on a
+	 *  remote host) use this as the session name so reconnections can
+	 *  reattach to the same running process. Optional; the local
+	 *  default handler ignores it. */
 	paneId?: string;
 }
 
@@ -79,10 +69,10 @@ export interface WorkspaceContext {
 	id: string;
 	/** The worktree row this workspace belongs to, if any. Plugins
 	 *  that scope persistent remote state (e.g. a tmux session on a
-	 *  wsh host) to the worktree level use this instead of `id`, so
-	 *  multiple workspace rows pointing at the same worktree share
-	 *  the same server-side state. Null for branch-type workspaces
-	 *  that have no dedicated worktree. */
+	 *  remote host) to the worktree level use this instead of `id`,
+	 *  so multiple workspace rows pointing at the same worktree
+	 *  share the same server-side state. Null for branch-type
+	 *  workspaces that have no dedicated worktree. */
 	worktreeId: string | null;
 	transport: string;
 	transportHost: string | null;
@@ -251,6 +241,68 @@ export interface PluginTransport {
 	description: string;
 }
 
+/**
+ * Project scheme declaration. Plugins that own a URL scheme
+ * (anything that isn't a local filesystem path) declare a
+ * `projectScheme`. The host uses it to:
+ *
+ *   1. Decide whether a `mainRepoPath` is a remote URL — if any
+ *      registered scheme's `matches()` returns true, the host skips
+ *      all local simple-git operations on that path.
+ *   2. Validate the URL at project creation time (same check is run
+ *      client-side for inline UI feedback and server-side at the
+ *      tRPC boundary).
+ *   3. Derive a display name for the project row.
+ *   4. Compute the WorkspaceContext (transport name + transportHost
+ *      URL) that the host stamps onto each workspace so hook
+ *      dispatches come back to the right plugin.
+ *   5. Resolve the worktree path for new branches. The returned
+ *      string is handed to `worktree:create` as-is; it's typically
+ *      another URL of the same scheme.
+ *
+ * Superset itself knows nothing about any specific URL scheme; all
+ * knowledge lives in the plugin that owns the scheme. Registering a
+ * scheme also surfaces the plugin in the renderer's "Remote URL"
+ * new-project tab, which lists every registered scheme's `urlPrefix`
+ * as a placeholder hint.
+ */
+export interface ProjectScheme {
+	/** Stable identifier, conventionally matching the URL scheme the
+	 *  plugin owns. Used as a dedupe key in the registry. */
+	name: string;
+	/** Human-readable label for the renderer, e.g. "Remote server". */
+	label: string;
+	/** One-line description for the renderer's scheme picker. */
+	description: string;
+	/** Prefix shown as a placeholder in the URL input, e.g.
+	 *  `"myscheme://user@host:port/path"`. Purely cosmetic. */
+	urlPlaceholder: string;
+	/** Cheap predicate — called on every keystroke in the renderer
+	 *  and in host preflight paths. Must be side-effect free. */
+	matches(mainRepoPath: string): boolean;
+	/** Validate and return a user-facing `reason` on failure. The
+	 *  renderer uses this for inline form feedback; the host also
+	 *  runs it at the tRPC boundary so a malicious renderer can't
+	 *  slip through an invalid URL. */
+	validate(mainRepoPath: string): { ok: true } | { ok: false; reason: string };
+	/** Derives the project row's display name from the URL. */
+	deriveProjectName(mainRepoPath: string): string;
+	/** Returns the `{ transport, transportHost }` pair the host
+	 *  stamps onto each workspace row. */
+	deriveWorkspaceContext(mainRepoPath: string): {
+		transport: string;
+		transportHost: string | null;
+	};
+	/** Returns the worktree path for a new branch under this project.
+	 *  The returned string is opaque to the host and is passed back to
+	 *  the plugin via `worktree:create` / `worktree:remove`. */
+	resolveWorktreePath(params: {
+		projectName: string;
+		mainRepoPath: string;
+		branch: string;
+	}): string;
+}
+
 export interface SupersetPlugin {
 	name: string;
 	version: string;
@@ -260,5 +312,10 @@ export interface SupersetPlugin {
 	/** Optional transport declaration. Declaring one surfaces the
 	 *  plugin as a "create workspace on this transport" option. */
 	transport?: PluginTransport;
+	/** Optional project-scheme declaration. Declaring one surfaces the
+	 *  plugin's URL scheme in the "Remote URL" new-project tab and
+	 *  makes the host treat matching `mainRepoPath` values as remote
+	 *  URLs (skipping local simple-git operations). */
+	projectScheme?: ProjectScheme;
 	register(api: PluginAPI): void | Promise<void>;
 }

@@ -1,35 +1,81 @@
-// Unit tests for the pure helper functions in projects.ts. These
-// don't touch the DB — the trpc mutations that wrap them are covered
-// by end-to-end flows. The goal here is to lock down wsh:// URL
-// handling so regressions show up at `bun test` time instead of only
-// at runtime when someone creates a remote project.
+// Unit tests for `deriveProjectName`. Superset itself knows nothing
+// about any specific URL scheme — each scheme is supplied by a
+// plugin via the project-scheme registry. These tests register a
+// fake scheme in setup to exercise the "plugin-owned URL" branch
+// without a real plugin. The helper is pure, so we don't have to
+// stand up the tRPC / DB plumbing to unit-test it.
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { ProjectScheme } from "@pepr-ai/superset-plugin-api";
+import {
+	clearProjectSchemeRegistryForTest,
+	registerProjectScheme,
+} from "../../../../main/lib/plugins/project-scheme-registry";
 import { deriveProjectName } from "./utils/derive-project-name";
 
+const fakeScheme: ProjectScheme = {
+	name: "fake",
+	label: "Fake",
+	description: "Fake scheme for tests",
+	urlPlaceholder: "fake://host/path",
+	matches: (path) => path.startsWith("fake://"),
+	validate: () => ({ ok: true }),
+	deriveProjectName: (path) => {
+		// Mirror the "last path segment" convention typical of
+		// URL-based schemes; used to verify that `deriveProjectName`
+		// delegates to the plugin-supplied handler.
+		const segs = path.slice("fake://".length).split("/").filter(Boolean);
+		const last = segs[segs.length - 1];
+		return last && last.length > 0 ? last : "unnamed";
+	},
+	deriveWorkspaceContext: () => ({
+		transport: "fake",
+		transportHost: null,
+	}),
+	resolveWorktreePath: ({ branch }) => `fake://host/worktrees/${branch}`,
+};
+
 describe("deriveProjectName", () => {
+	beforeEach(() => {
+		clearProjectSchemeRegistryForTest();
+	});
+	afterEach(() => {
+		clearProjectSchemeRegistryForTest();
+	});
+
 	test("uses basename for plain filesystem paths", () => {
 		expect(deriveProjectName("/home/erikh/src/myrepo")).toBe("myrepo");
 		expect(deriveProjectName("/tmp/project-foo")).toBe("project-foo");
 	});
 
-	test("uses last path segment for wsh:// URLs with a path", () => {
-		expect(deriveProjectName("wsh://wsh@127.0.0.1:40039/myrepo")).toBe(
-			"myrepo",
-		);
-		expect(
-			deriveProjectName("wsh://alice@host.example.com:2222/some/nested/repo"),
-		).toBe("repo");
+	test("delegates to the plugin scheme for URLs it claims", () => {
+		registerProjectScheme(fakeScheme);
+		expect(deriveProjectName("fake://host/myrepo")).toBe("myrepo");
+		expect(deriveProjectName("fake://host/some/nested/repo")).toBe("repo");
 	});
 
-	test("falls back to canonical host key for pathless wsh:// URLs", () => {
-		expect(deriveProjectName("wsh://wsh@127.0.0.1:40039")).toBe(
-			"wsh@127.0.0.1:40039",
-		);
+	test("falls back to basename when the scheme handler throws", () => {
+		registerProjectScheme({
+			...fakeScheme,
+			deriveProjectName: () => {
+				throw new Error("boom");
+			},
+		});
+		expect(deriveProjectName("fake://host/myrepo")).toBe("myrepo");
 	});
 
-	test("strips trailing slashes when deriving the name", () => {
-		// URL-normalizer keeps the path; we filter empty segments.
-		expect(deriveProjectName("wsh://host:22/myrepo/")).toBe("myrepo");
+	test("falls back to basename when the scheme handler returns empty", () => {
+		registerProjectScheme({
+			...fakeScheme,
+			deriveProjectName: () => "",
+		});
+		expect(deriveProjectName("fake://host/xyz")).toBe("xyz");
+	});
+
+	test("does not treat URLs as remote when no scheme is registered", () => {
+		// No plugin loaded → scheme registry empty → falls back to
+		// basename. Prevents a host that has a plugin uninstalled
+		// from still pretending its URLs are remote.
+		expect(deriveProjectName("fake://host/myrepo")).toBe("myrepo");
 	});
 });

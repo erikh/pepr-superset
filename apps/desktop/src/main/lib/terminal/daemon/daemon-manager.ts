@@ -390,8 +390,8 @@ export class DaemonTerminalManager extends EventEmitter {
 
 			// Cold restore and history-based reconnection only apply to
 			// local (terminal-host daemon) sessions. Plugin-backed panes
-			// rely on server-side state (e.g. tmux on a wsh host) for
-			// reconnection and skip these branches entirely.
+			// rely on server-side state (e.g. a tmux session on a remote
+			// host) for reconnection and skip these branches entirely.
 			if (isLocalTransport) {
 				if (!skipColdRestore) {
 					const stickyRestore = this.coldRestoreInfo.get(paneId);

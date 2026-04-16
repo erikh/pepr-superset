@@ -1,25 +1,22 @@
 import { basename } from "node:path";
-import { isWshUrl, parseWshUrl } from "@pepr-ai/superset-plugin-api";
+import { matchProjectScheme } from "main/lib/plugins/project-scheme-registry";
 
 /**
  * Derive a display name from a `mainRepoPath`. For local filesystem
- * paths this is `basename(...)`; for wsh:// URLs it's the last path
- * segment of the URL (e.g. `wsh://h:22/myrepo` → `myrepo`). When a
- * wsh:// URL has no explicit path, the canonical host key is used.
+ * paths this is `basename(...)`. For paths claimed by a plugin-
+ * registered project scheme, the scheme handler produces the name.
  *
- * Pure function — kept in its own file so projects.ts's heavy
- * transitive imports don't bleed into unit tests.
+ * Kept in its own file so projects.ts's heavy transitive imports
+ * don't bleed into unit tests.
  */
 export function deriveProjectName(mainRepoPath: string): string {
-	if (isWshUrl(mainRepoPath)) {
+	const scheme = matchProjectScheme(mainRepoPath);
+	if (scheme) {
 		try {
-			const parsed = parseWshUrl(mainRepoPath);
-			const segs = parsed.path.split("/").filter((s) => s.length > 0);
-			const last = segs[segs.length - 1];
-			if (typeof last === "string" && last.length > 0) return last;
-			return parsed.canonicalHostKey;
+			const derived = scheme.deriveProjectName(mainRepoPath);
+			if (derived.length > 0) return derived;
 		} catch {
-			// fall through
+			// Malformed URL or buggy plugin — fall through to basename.
 		}
 	}
 	return basename(mainRepoPath);

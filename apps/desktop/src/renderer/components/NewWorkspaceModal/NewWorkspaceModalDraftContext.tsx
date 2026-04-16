@@ -40,7 +40,7 @@ export interface NewWorkspaceModalDraft {
 	branchNameEdited: boolean;
 	linkedIssues: LinkedIssue[];
 	linkedPR: LinkedPR | null;
-	// Transport selection: "local" or a plugin name (e.g. "@pepr-ai/superset-plugin-wsh").
+	// Transport selection: "local" or the plugin-declared transport name.
 	transport: string;
 	transportHost: string | null;
 }

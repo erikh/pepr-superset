@@ -31,6 +31,20 @@ and agents equally, and they override convenience.
   `bun run format:check`, and `bun run typecheck` must pass before a
   change is considered done. Do not disable rules, add `biome-ignore`,
   or weaken types to make them pass; fix the underlying issue.
+- **Never hand-edit version fields.** Don't touch the `version`
+  string in any `package.json`, and don't create `desktop-v*`-style
+  tags. The `Sync upstream` workflow
+  (`.github/workflows/sync-upstream.yml`) owns pepr versioning end-
+  to-end: it computes the next release as
+  `<upstream-maj>.<upstream-min>.<upstream-patch+1>-pepr.<UTC
+  timestamp>`, builds the AppImage, and replaces the rolling
+  `pepr-linux-x64-latest` / `pepr-linux-aarch64-latest` /
+  `pepr-macos-arm64-latest` releases the auto-updater reads. All
+  other release/build workflows are intentionally disabled by
+  sync-upstream's last step, so they won't fire even if triggered.
+  To cut a release: `gh workflow run "Sync upstream" --repo
+  pepr-ai/superset -f force_release=true` (or wait for the Monday
+  cron). Never manually bump versions or push release tags.
 
 Conventions that apply only to the `pepr-ai/superset` fork, not to upstream
 `superset-sh/superset`. Everything in this file is layered on top of the

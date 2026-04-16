@@ -1,6 +1,6 @@
 {
 	"name": "@pepr-ai/superset-plugin-api",
-	"version": "0.2.0",
+	"version": "0.1.0",
 	"description": "TypeScript types and contracts for Superset desktop plugins.",
 	"type": "module",
 	"license": "Elastic-2.0",

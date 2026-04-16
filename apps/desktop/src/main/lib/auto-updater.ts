@@ -7,8 +7,21 @@ import { env } from "main/env.main";
 import { setSkipQuitConfirmation } from "main/index";
 import { AUTO_UPDATE_STATUS, type AutoUpdateStatus } from "shared/auto-update";
 import { PLATFORM } from "shared/constants";
-import { applyAuthHeader, resolveGithubFeedToken } from "./auto-updater-auth";
-import { getFeedUrlForTarget } from "./auto-updater-feed";
+import { resolveGithubFeedToken } from "./auto-updater-auth";
+import {
+	GITHUB_OWNER,
+	GITHUB_REPO,
+	getReleaseTagForTarget,
+} from "./auto-updater-feed";
+import {
+	type PatchableProvider,
+	patchProviderForReleaseTag,
+} from "./auto-updater-provider";
+
+/** electron-updater internal: `clientPromise` is not part of the public API. */
+interface AutoUpdaterInternal {
+	clientPromise: Promise<PatchableProvider>;
+}
 
 // electron-updater's internal cache only self-invalidates when the remote
 // sha512 differs from cached metadata, so a corrupt cached download (e.g.
@@ -32,9 +45,9 @@ async function clearCachedUpdate(reason: string): Promise<void> {
 
 const UPDATE_CHECK_INTERVAL_MS = 1000 * 60 * 60 * 4; // 4 hours
 
-const UPDATE_FEED_URL = getFeedUrlForTarget();
+const UPDATE_RELEASE_TAG = getReleaseTagForTarget();
 const IS_AUTO_UPDATE_PLATFORM =
-	(PLATFORM.IS_MAC || PLATFORM.IS_LINUX) && UPDATE_FEED_URL !== null;
+	(PLATFORM.IS_MAC || PLATFORM.IS_LINUX) && UPDATE_RELEASE_TAG !== null;
 
 export interface AutoUpdateStatusEvent {
 	status: AutoUpdateStatus;
@@ -78,10 +91,18 @@ async function refreshFeedAuthToken(): Promise<void> {
 	cachedFeedAuthToken = await resolveGithubFeedToken(
 		getProcessEnvWithShellPath,
 	);
-	autoUpdater.requestHeaders = applyAuthHeader(
-		autoUpdater.requestHeaders,
-		cachedFeedAuthToken,
-	);
+	// Update the PrivateGitHubProvider's token in-place so it uses the
+	// freshest value on the next request.  The provider is created by
+	// setFeedURL and stashed in `clientPromise`.
+	try {
+		const internal = autoUpdater as unknown as AutoUpdaterInternal;
+		const provider = await internal.clientPromise;
+		if (provider && cachedFeedAuthToken != null) {
+			provider.token = cachedFeedAuthToken;
+		}
+	} catch {
+		// Provider not yet initialized — first check will pick up the token
+	}
 }
 
 function emitStatus(
@@ -226,9 +247,9 @@ export function setupAutoUpdater(): void {
 		return;
 	}
 
-	if (UPDATE_FEED_URL === null) {
+	if (UPDATE_RELEASE_TAG === null) {
 		console.info(
-			`[auto-updater] No feed URL for platform=${osPlatform()} arch=${osArch()}; auto-update disabled.`,
+			`[auto-updater] No release tag for platform=${osPlatform()} arch=${osArch()}; auto-update disabled.`,
 		);
 		return;
 	}
@@ -237,13 +258,26 @@ export function setupAutoUpdater(): void {
 	autoUpdater.autoInstallOnAppQuit = true;
 	autoUpdater.disableDifferentialDownload = true;
 
+	// Use electron-updater's PrivateGitHubProvider which fetches release
+	// assets via the GitHub API (not browser download URLs).  Browser
+	// download URLs return 404 for private repos regardless of auth.
 	autoUpdater.setFeedURL({
-		provider: "generic",
-		url: UPDATE_FEED_URL,
+		provider: "github",
+		owner: GITHUB_OWNER,
+		repo: GITHUB_REPO,
+		private: true,
+	});
+
+	// Patch the provider to resolve the platform-specific release tag
+	// instead of the single "Latest" release on GitHub.
+	const internal = autoUpdater as unknown as AutoUpdaterInternal;
+	internal.clientPromise = internal.clientPromise.then((provider) => {
+		patchProviderForReleaseTag(provider, UPDATE_RELEASE_TAG);
+		return provider;
 	});
 
 	console.info(
-		`[auto-updater] Initialized: version=${app.getVersion()}, platform=${osPlatform()}, arch=${osArch()}, feedURL=${UPDATE_FEED_URL}`,
+		`[auto-updater] Initialized: version=${app.getVersion()}, platform=${osPlatform()}, arch=${osArch()}, releaseTag=${UPDATE_RELEASE_TAG}`,
 	);
 
 	// Best-effort token resolution at startup so the first scheduled
@@ -272,7 +306,7 @@ export function setupAutoUpdater(): void {
 
 	autoUpdater.on("checking-for-update", () => {
 		console.info(
-			`[auto-updater] Checking for updates... (currentVersion=${app.getVersion()}, feedURL=${UPDATE_FEED_URL})`,
+			`[auto-updater] Checking for updates... (currentVersion=${app.getVersion()}, releaseTag=${UPDATE_RELEASE_TAG})`,
 		);
 		emitStatus(AUTO_UPDATE_STATUS.CHECKING);
 	});

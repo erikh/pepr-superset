@@ -5,8 +5,6 @@
 // resolved token onto `autoUpdater.requestHeaders` via
 // `applyAuthHeader`.
 
-import type { OutgoingHttpHeaders } from "node:http";
-
 /** Anything we can read env vars from. Shell-env helpers satisfy
  *  this by returning a plain Record<string, string>. */
 export type EnvResolver = () => Promise<Record<string, string>>;
@@ -37,27 +35,4 @@ export async function resolveGithubFeedToken(
 	const token = env.GITHUB_TOKEN ?? env.GH_TOKEN;
 	if (typeof token !== "string" || token.length === 0) return null;
 	return token;
-}
-
-/**
- * Produce a new OutgoingHttpHeaders object with an Authorization
- * entry matching `token`, or with the Authorization entry stripped
- * when `token` is null. Preserves any other headers the caller had
- * already set on the autoUpdater.
- *
- * Uses GitHub's `token <value>` form for personal access tokens;
- * electron-updater's network layer forwards the header verbatim so
- * both PATs and fine-grained tokens work without further coaxing.
- */
-export function applyAuthHeader(
-	existing: OutgoingHttpHeaders | null,
-	token: string | null,
-): OutgoingHttpHeaders {
-	const base: OutgoingHttpHeaders = { ...(existing ?? {}) };
-	if (token === null) {
-		delete base.Authorization;
-		return base;
-	}
-	base.Authorization = `token ${token}`;
-	return base;
 }

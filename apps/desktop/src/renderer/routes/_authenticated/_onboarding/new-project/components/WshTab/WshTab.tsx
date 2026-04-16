@@ -3,6 +3,7 @@ import { Input } from "@superset/ui/input";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { electronTrpc } from "renderer/lib/electron-trpc";
+import { validateWshUrl } from "./validate-wsh-url";
 
 interface WshTabProps {
 	onError: (error: string) => void;
@@ -17,25 +18,30 @@ interface WshTabProps {
  * WORKTREE CREATE on an existing repo.
  */
 export function WshTab({ onError }: WshTabProps) {
-	const [url, setUrl] = useState("wsh://wsh@127.0.0.1:");
+	const [url, setUrl] = useState("");
 	const [defaultBranch, setDefaultBranch] = useState("main");
 	const utils = electronTrpc.useUtils();
 	const navigate = useNavigate();
 	const createFromWshUrl = electronTrpc.projects.createFromWshUrl.useMutation();
 	const isLoading = createFromWshUrl.isPending;
 
+	const validation = validateWshUrl(url);
+	const isValid = validation.ok;
+	// Only show the validation hint after the user has typed something;
+	// an empty field on first render shouldn't look like an error.
+	const showValidationError = url.trim().length > 0 && !isValid;
+
 	const handleCreate = () => {
-		const trimmed = url.trim();
-		if (!trimmed) {
-			onError("Please enter a wsh URL");
+		if (!isValid) {
+			onError(validation.reason);
 			return;
 		}
 		createFromWshUrl.mutate(
-			{ url: trimmed, defaultBranch: defaultBranch.trim() || "main" },
+			{ url: url.trim(), defaultBranch: defaultBranch.trim() || "main" },
 			{
 				onSuccess: ({ project }) => {
 					utils.projects.getRecents.invalidate();
-					setUrl("wsh://wsh@127.0.0.1:");
+					setUrl("");
 					setDefaultBranch("main");
 					navigate({
 						to: "/project/$projectId",
@@ -66,19 +72,26 @@ export function WshTab({ onError }: WshTabProps) {
 					placeholder="wsh://wsh@127.0.0.1:40039/myrepo"
 					disabled={isLoading}
 					onKeyDown={(e) => {
-						if (e.key === "Enter" && !isLoading) {
+						if (e.key === "Enter" && !isLoading && isValid) {
 							handleCreate();
 						}
 					}}
+					aria-invalid={showValidationError || undefined}
 					autoFocus
 				/>
-				<p className="mt-1.5 text-xs text-muted-foreground">
-					<code className="text-xs">
-						wsh://[user@]host:port/&lt;repo-path&gt;
-					</code>
-					. A fresh repo is created on the wsh server via <code>REPO INIT</code>{" "}
-					if it doesn't exist yet.
-				</p>
+				{showValidationError ? (
+					<p className="mt-1.5 text-xs text-destructive">
+						{(validation as { ok: false; reason: string }).reason}
+					</p>
+				) : (
+					<p className="mt-1.5 text-xs text-muted-foreground">
+						<code className="text-xs">
+							wsh://[user@]host:port/&lt;repo-path&gt;
+						</code>
+						. A fresh repo is created on the wsh server via{" "}
+						<code>REPO INIT</code> if it doesn't exist yet.
+					</p>
+				)}
 			</div>
 
 			<div>
@@ -102,7 +115,11 @@ export function WshTab({ onError }: WshTabProps) {
 			</div>
 
 			<div className="flex justify-end pt-2 border-t border-border/40">
-				<Button onClick={handleCreate} disabled={isLoading} size="sm">
+				<Button
+					onClick={handleCreate}
+					disabled={isLoading || !isValid}
+					size="sm"
+				>
 					{isLoading ? "Creating..." : "Create"}
 				</Button>
 			</div>

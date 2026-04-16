@@ -311,7 +311,8 @@ export const createCreateProcedures = () => {
 				// the input still wins (manual override / test harness).
 				let resolvedTransport = input.transport;
 				let resolvedTransportHost = input.transportHost;
-				if (resolvedTransport === undefined && isWshUrl(project.mainRepoPath)) {
+				const projectIsWsh = isWshUrl(project.mainRepoPath);
+				if (resolvedTransport === undefined && projectIsWsh) {
 					try {
 						const parsed = parseWshUrl(project.mainRepoPath);
 						resolvedTransport = "wsh";
@@ -359,23 +360,40 @@ export const createCreateProcedures = () => {
 						);
 					}
 
-					const existingWorktreePath = await getBranchWorktreePath({
-						mainRepoPath: project.mainRepoPath,
-						branch: existingBranchName,
-					});
-					if (existingWorktreePath) {
-						throw new Error(
-							`Branch "${existingBranchName}" is already checked out in another worktree at: ${existingWorktreePath}`,
-						);
+					// For wsh:// projects there is no local checkout of
+					// `mainRepoPath` to query — worktrees live on the
+					// remote and are managed by the wsh plugin. Skip the
+					// simple-git probe; any conflict on the remote is
+					// surfaced by WORKTREE CREATE on the plugin side.
+					if (!projectIsWsh) {
+						const existingWorktreePath = await getBranchWorktreePath({
+							mainRepoPath: project.mainRepoPath,
+							branch: existingBranchName,
+						});
+						if (existingWorktreePath) {
+							throw new Error(
+								`Branch "${existingBranchName}" is already checked out in another worktree at: ${existingWorktreePath}`,
+							);
+						}
 					}
 				}
 
-				const { local, remote } = await listBranches(project.mainRepoPath);
+				// wsh:// projects have no local git checkout, so any
+				// simple-git call against `project.mainRepoPath` throws
+				// synchronously with `Cannot use simple-git on a directory
+				// that does not exist`. We bypass branch enumeration, the
+				// author-prefix lookup (reads `git config user.name`), and
+				// the git-config-backed base-branch metadata. The branch
+				// name validation for useExistingBranch is handled on the
+				// wsh server when WORKTREE CREATE resolves the start point.
+				const { local, remote } = projectIsWsh
+					? { local: [] as string[], remote: [] as string[] }
+					: await listBranches(project.mainRepoPath);
 				const existingBranches = [...local, ...remote];
 
 				// Resolve branch prefix using shared utility
 				let branchPrefix: string | undefined;
-				if (input.applyPrefix) {
+				if (input.applyPrefix && !projectIsWsh) {
 					try {
 						branchPrefix = await resolveBranchPrefix(project, existingBranches);
 					} catch (error) {
@@ -392,7 +410,7 @@ export const createCreateProcedures = () => {
 
 				let branch: string;
 				if (existingBranchName) {
-					if (!existingBranches.includes(existingBranchName)) {
+					if (!projectIsWsh && !existingBranches.includes(existingBranchName)) {
 						throw new Error(
 							`Branch "${existingBranchName}" does not exist. Please select an existing branch.`,
 						);
@@ -473,16 +491,19 @@ export const createCreateProcedures = () => {
 						};
 					}
 
-					// Check for external worktree (exists on disk but not tracked in DB)
-					const externalWorkspaceResult =
-						await createWorkspaceFromExternalWorktree({
-							projectId: input.projectId,
-							branch,
-							name: input.name ?? branch,
-						});
+					// Check for external worktree (exists on disk but not tracked in DB).
+					// wsh:// projects have no local filesystem to scan.
+					if (!projectIsWsh) {
+						const externalWorkspaceResult =
+							await createWorkspaceFromExternalWorktree({
+								projectId: input.projectId,
+								branch,
+								name: input.name ?? branch,
+							});
 
-					if (externalWorkspaceResult) {
-						return externalWorkspaceResult;
+						if (externalWorkspaceResult) {
+							return externalWorkspaceResult;
+						}
 					}
 				}
 
@@ -538,12 +559,19 @@ export const createCreateProcedures = () => {
 					use_existing_branch: input.useExistingBranch ?? false,
 				});
 
-				await setBranchBaseConfig({
-					repoPath: project.mainRepoPath,
-					branch,
-					compareBaseBranch,
-					isExplicit: Boolean(requestedCompareBaseBranch?.trim()),
-				});
+				// `setBranchBaseConfig` writes `git config branch.<name>.base`
+				// via simple-git, which can't operate on a wsh:// URL.
+				// Remote projects don't persist compare-base metadata in
+				// git config today — the per-workspace `baseBranch` column
+				// in `worktrees` is used instead.
+				if (!projectIsWsh) {
+					await setBranchBaseConfig({
+						repoPath: project.mainRepoPath,
+						branch,
+						compareBaseBranch,
+						isExplicit: Boolean(requestedCompareBaseBranch?.trim()),
+					});
+				}
 
 				workspaceInitManager.startJob(workspace.id, input.projectId);
 				initializeWorkspaceWorktree({

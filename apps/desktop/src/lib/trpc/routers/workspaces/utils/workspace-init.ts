@@ -1,4 +1,4 @@
-import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
+import { isWshUrl, type WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import { projects, workspaces, worktrees } from "@superset/local-db";
 import { eq } from "drizzle-orm";
 import { track } from "main/lib/analytics";
@@ -112,6 +112,7 @@ export async function initializeWorkspaceWorktree({
 	};
 
 	const workspaceContext = resolveWorkspaceContext(workspaceId);
+	const projectIsWsh = isWshUrl(mainRepoPath);
 
 	try {
 		await manager.acquireProjectLock(projectId);
@@ -128,6 +129,84 @@ export async function initializeWorkspaceWorktree({
 			.from(projects)
 			.where(eq(projects.id, projectId))
 			.get();
+
+		// wsh:// fast path: no local filesystem, no simple-git. Branch /
+		// ref validation happens on the wsh server when WORKTREE CREATE
+		// resolves the start point; the plugin's `ensureRepoAndWorktree`
+		// also runs REPO INIT for freshly-created projects so a brand
+		// new wsh:// URL bootstraps end-to-end.
+		if (projectIsWsh) {
+			const compareBaseBranch = resolveWorkspaceBaseBranch({
+				workspaceBaseBranch: project?.workspaceBaseBranch,
+				defaultBranch: project?.defaultBranch,
+			});
+			const effectiveStartPoint = startPointBranch?.trim() || compareBaseBranch;
+
+			manager.updateProgress(
+				workspaceId,
+				"creating_worktree",
+				"Creating git worktree...",
+			);
+			if (useExistingBranch) {
+				if (!skipWorktreeCreation) {
+					await createWorktreeFromExistingBranch({
+						mainRepoPath,
+						branch,
+						worktreePath,
+						workspace: workspaceContext,
+					});
+				}
+			} else {
+				await createWorktree(
+					mainRepoPath,
+					branch,
+					worktreePath,
+					effectiveStartPoint,
+					workspaceContext,
+				);
+			}
+			manager.markWorktreeCreated(workspaceId);
+
+			if (manager.isCancellationRequested(workspaceId)) {
+				try {
+					await removeWorktree(mainRepoPath, worktreePath, workspaceContext);
+				} catch (e) {
+					console.error(
+						"[workspace-init] Failed to cleanup worktree after cancel:",
+						e,
+					);
+				}
+				return;
+			}
+
+			manager.updateProgress(workspaceId, "finalizing", "Finalizing setup...");
+			localDb
+				.update(worktrees)
+				.set({
+					gitStatus: {
+						branch,
+						needsRebase: false,
+						ahead: 0,
+						behind: 0,
+						lastRefreshed: Date.now(),
+					},
+				})
+				.where(eq(worktrees.id, worktreeId))
+				.run();
+
+			await completeReadyState();
+
+			track("workspace_initialized", {
+				workspace_id: workspaceId,
+				project_id: projectId,
+				branch,
+				base_branch: compareBaseBranch,
+				use_existing_branch: Boolean(useExistingBranch),
+				transport: "wsh",
+			});
+
+			return;
+		}
 
 		const {
 			compareBaseBranch: configuredCompareBaseBranch,

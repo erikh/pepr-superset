@@ -110,10 +110,16 @@ jobs:
         id: version
         run: |
           set -euo pipefail
+          # Preserve upstream's major.minor.patch verbatim — the fork's
+          # release label MUST NOT claim to be an upstream version we
+          # aren't actually on. The `-pepr.<UTC timestamp>` suffix is a
+          # semver prerelease identifier, so `1.5.5-pepr.…` is
+          # unambiguously "pre-release of upstream 1.5.5" per semver,
+          # and successive timestamps compare numerically so the
+          # auto-updater sees newer fork builds as newer.
           upstream_ver=$(jq -r '.version' apps/desktop/package.json)
           mmp=${upstream_ver%%-*}
-          IFS=. read -r maj min pat <<< "$mmp"
-          pepr_ver="${maj}.${min}.$((pat + 1))-pepr.$(date -u +%Y%m%d%H%M)"
+          pepr_ver="${mmp}-pepr.$(date -u +%Y%m%d%H%M)"
           echo "upstream_ver=$upstream_ver" >> "$GITHUB_OUTPUT"
           echo "pepr_ver=$pepr_ver" >> "$GITHUB_OUTPUT"
           echo "upstream version: $upstream_ver"

@@ -66,6 +66,19 @@ export async function getShellEnvironment(
 		return { ...cachedEnv };
 	}
 
+	// Skip the `$SHELL -ilc` spawn when process.env is already rich.
+	// This covers Linux/Windows unconditionally (they inherit the
+	// login env from the DE / systemd-user / Explorer) and macOS when
+	// the app was started from a terminal. Only a Finder/Dock launch
+	// on macOS needs the spawn.
+	if (isProcessEnvRich()) {
+		const env = copyStringEnv();
+		cachedEnv = env;
+		cacheTime = now;
+		isFallbackCache = false;
+		return { ...env };
+	}
+
 	try {
 		const env = await getShellEnvWithTimeout();
 		cachedEnv = env as Record<string, string>;
@@ -101,6 +114,41 @@ const COMMON_MACOS_PATHS = [
 	"/usr/local/bin",
 	"/usr/local/sbin",
 ];
+
+const MINIMAL_MACOS_GUI_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/**
+ * True when `env` already contains a rich enough PATH that we don't
+ * need to spawn `$SHELL -ilc` to recover user-installed tool dirs
+ * and tokens.
+ *
+ * Only macOS has the problem this guard is for: Finder/Dock launches
+ * hand Electron the minimal launchd PATH (`/usr/bin:/bin:/usr/sbin:/sbin`)
+ * with none of brew/nvm/volta/fnm/cargo/.local/bin, so we fall back
+ * to sourcing the user's shell. Linux (.desktop, systemd-user) and
+ * Windows both propagate the login env reliably — skip the spawn
+ * there unconditionally to avoid the `zle`/`bindkey` stderr noise
+ * from sourcing the user's `.zshrc` in a TTY-less subprocess.
+ */
+export function isProcessEnvRich(
+	env: NodeJS.ProcessEnv = process.env,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
+	if (platform !== "darwin") return true;
+	const path = env.PATH ?? "";
+	if (path.length === 0 || path === MINIMAL_MACOS_GUI_PATH) return false;
+	const entries = new Set(path.split(":").filter(Boolean));
+	const indicators = [...COMMON_MACOS_PATHS];
+	const home = env.HOME;
+	if (home) {
+		indicators.push(
+			`${home}/.local/bin`,
+			`${home}/.cargo/bin`,
+			`${home}/bin`,
+		);
+	}
+	return indicators.some((dir) => entries.has(dir));
+}
 
 /**
  * On macOS, Electron GUI apps get a minimal PATH that may exclude

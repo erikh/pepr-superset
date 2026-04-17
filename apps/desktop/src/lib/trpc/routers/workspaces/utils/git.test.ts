@@ -346,14 +346,19 @@ describe("Shell Environment", () => {
 		expect(env.PATH.length).toBeGreaterThan(guiPath.length);
 	}, 10_000);
 
-	test("getShellEnvironment captures .zshrc variables (requires -ilc)", async () => {
-		// This test proves that getShellEnvironment uses an interactive shell (-i)
-		// which sources .zshrc. Without -i, only .zprofile is sourced and tools
-		// installed via nvm/volta/fnm (configured in .zshrc) won't be in PATH.
+	test("getShellEnvironment captures .zshrc variables (requires -ilc) — macOS only", async () => {
+		// This test proves that WHEN getShellEnvironment spawns a
+		// shell, it spawns an interactive one (`-i`) so `.zshrc` is
+		// sourced. `nvm`/`volta`/`fnm` all configure PATH from
+		// `.zshrc`, not `.zprofile`.
 		//
-		// We use ZDOTDIR to point zsh at a temp .zshrc with a known test variable.
-		// -lc (non-interactive) won't source it → test fails
-		// -ilc (interactive) will source it → test passes
+		// The spawn only runs on macOS with a minimal launchd PATH —
+		// Linux and Windows short-circuit unconditionally, and macOS
+		// terminals short-circuit when PATH is already rich. So we
+		// skip on non-darwin and force the minimal-PATH fingerprint
+		// on darwin to exercise the spawn branch.
+		if (process.platform !== "darwin") return;
+
 		const { clearShellEnvCache, getShellEnvironment } = await import(
 			"./shell-env"
 		);
@@ -370,8 +375,10 @@ describe("Shell Environment", () => {
 			'export __SUPERSET_SHELL_ENV_TEST__="interactive"\n',
 		);
 
+		const origPath = process.env.PATH;
 		const origZDOTDIR = process.env.ZDOTDIR;
 		const origShell = process.env.SHELL;
+		process.env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 		process.env.SHELL = zshPath;
 		process.env.ZDOTDIR = tmpDir;
 		clearShellEnvCache();
@@ -380,6 +387,8 @@ describe("Shell Environment", () => {
 			const env = await getShellEnvironment();
 			expect(env.__SUPERSET_SHELL_ENV_TEST__).toBe("interactive");
 		} finally {
+			if (origPath !== undefined) process.env.PATH = origPath;
+			else delete process.env.PATH;
 			if (origZDOTDIR !== undefined) process.env.ZDOTDIR = origZDOTDIR;
 			else delete process.env.ZDOTDIR;
 			if (origShell !== undefined) process.env.SHELL = origShell;

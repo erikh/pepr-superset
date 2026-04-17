@@ -5,7 +5,17 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { WorkspaceContext } from "@pepr-ai/superset-plugin-api";
 import type { BranchPrefixMode } from "@superset/local-db";
+import { matchProjectScheme } from "main/lib/plugins/project-scheme-registry";
 import { getRegistry } from "main/lib/plugins/registry";
+
+// True when `path` is claimed by any plugin-registered project
+// scheme (e.g. `wsh://user@host:port/repo`). Host-side helpers that
+// would otherwise shell out to `git -C <path>` must short-circuit
+// for these — plugin hooks own the real remote semantics and git
+// doesn't understand the URL.
+function isRemoteProjectPath(path: string): boolean {
+	return matchProjectScheme(path) !== null;
+}
 
 // Synthetic "local" workspace context for callers that dispatch
 // worktree/repo hooks without a specific workspace in hand (e.g.
@@ -862,6 +872,12 @@ export async function worktreeExists(
 	mainRepoPath: string,
 	worktreePath: string,
 ): Promise<boolean> {
+	// Remote projects don't have a local git tree to consult. The
+	// plugin's backend owns worktree existence; assume present and
+	// let the actual delete/modify op surface a real error if not.
+	if (isRemoteProjectPath(mainRepoPath)) {
+		return true;
+	}
 	try {
 		const git = await getSimpleGitWithShellPath(mainRepoPath);
 		const worktrees = await git.raw(["worktree", "list", "--porcelain"]);
@@ -1151,6 +1167,9 @@ export async function getAheadBehindCount({
 export async function hasUncommittedChanges(
 	worktreePath: string,
 ): Promise<boolean> {
+	if (isRemoteProjectPath(worktreePath)) {
+		return false;
+	}
 	const status = await getStatusNoLock(worktreePath);
 	return !status.isClean();
 }
@@ -1158,6 +1177,9 @@ export async function hasUncommittedChanges(
 export async function hasUnpushedCommits(
 	worktreePath: string,
 ): Promise<boolean> {
+	if (isRemoteProjectPath(worktreePath)) {
+		return false;
+	}
 	const git = await getSimpleGitWithShellPath(worktreePath);
 	try {
 		const aheadCount = await git.raw([
@@ -1444,6 +1466,12 @@ export async function listBranches(
 	repoPath: string,
 	options?: { fetch?: boolean },
 ): Promise<{ local: string[]; remote: string[] }> {
+	// Remote projects: no local clone to enumerate from. Branch
+	// listing is plugin-owned; return empty so callers that use this
+	// for conflict-checking proceed without a local git spawn.
+	if (isRemoteProjectPath(repoPath)) {
+		return { local: [], remote: [] };
+	}
 	const git = await getSimpleGitWithShellPath(repoPath);
 
 	// Optionally fetch and prune to get up-to-date remote refs

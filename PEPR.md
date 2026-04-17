@@ -121,6 +121,42 @@ Superset platform auth, and it is **intentionally not wired through the
 plugin API** in this iteration. If it's ever added, it belongs under a
 new namespace like `agent:claudeLogin`, never `auth:*`.
 
+## Never run `git` directly on a plugin-registered URL
+
+Projects with a `mainRepoPath` claimed by a registered project scheme
+(e.g. `wsh://user@host:port/repo`) have **no local filesystem to run
+git against**. Any helper that takes a `mainRepoPath` or a
+`worktree.path` and shells out to `git` / `simple-git` MUST consult
+`matchProjectScheme()` before doing so and short-circuit when the
+scheme matches.
+
+Symptom when the rule is violated: the app logs things like
+`git -C wsh://... — No such file or directory` or `Cannot use
+simple-git on a directory that does not exist`. The user sees a
+failed workspace create / delete with a confusing git error.
+
+**Concrete rules for contributors:**
+
+1. New helpers in `apps/desktop/src/lib/trpc/routers/workspaces/utils/git.ts`
+   (or anywhere else) that accept a repo path and run git on it must
+   call `isRemoteProjectPath(path)` (or
+   `matchProjectScheme(path) !== null`) before the git call and
+   return a remote-safe default.
+2. Existing guards you must not remove:
+   `worktreeExists`, `listBranches`, `hasUncommittedChanges`,
+   `hasUnpushedCommits` in `git.ts`.
+3. If the helper's remote semantics require calling the plugin's
+   backend, dispatch through `getRegistry().dispatch(...)` instead —
+   do NOT shell to git and hope the URL resolves locally.
+4. tRPC procedures that receive a `projectId` / `workspaceId` and
+   call git helpers must not rely on callers to pre-filter — the
+   helpers themselves carry the guard. Defence in depth.
+5. Regression tests: every new git helper that touches a path gets
+   a `*-remote-guard.test.ts` entry registering a dummy scheme and
+   asserting the helper returns the safe default for a scheme-
+   matching URL. See
+   `apps/desktop/src/lib/trpc/routers/workspaces/utils/git-remote-guard.test.ts`.
+
 ## Rebase discipline
 
 All fork changes are rebased on top of `upstream/main` on every Monday

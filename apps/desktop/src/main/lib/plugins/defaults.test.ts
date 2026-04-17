@@ -77,18 +77,11 @@ mock.module("main/lib/terminal/env", () => ({
 	buildTerminalEnv: () => ({}),
 }));
 
-// Avoid pulling in the full git / drizzle chain from worktree defaults;
-// this test only exercises the pty:spawn default.
-mock.module("../../../lib/trpc/routers/workspaces/utils/git", () => ({
-	createWorktreeLocal: async () => undefined,
-	createWorktreeFromExistingBranchLocal: async () => undefined,
-	removeWorktreeLocal: async () => undefined,
-	listExternalWorktreesLocal: async () => [],
-}));
-
-mock.module("../../../lib/trpc/routers/workspaces/utils/git-client", () => ({
-	getSimpleGitWithShellPath: async () => ({ clone: async () => undefined }),
-}));
+// git.ts is used by the real worktree:* defaults. We do not mock it:
+// bun's `mock.module` is process-global, and git.test.ts imports
+// real exports from the same module. The worktree:* dispatch tests
+// below use plugin-handler short-circuits instead of spying on
+// createWorktreeLocal, so the default never has to run.
 
 const { registerBuiltInDefaults } = await import("./defaults");
 const { HookRegistry } = await import("./registry");
@@ -305,5 +298,108 @@ describe("built-in pty:spawn default", () => {
 
 		expect(handle).toBe(fakeHandle);
 		expect(fakeClient.createOrAttachCalls).toHaveLength(0);
+	});
+});
+
+// The fork's createWorktree() / removeWorktree() / etc. wrappers in
+// git.ts all dispatch through the registry. These tests verify that
+// (a) registerBuiltInDefaults() registers a default for each
+// worktree:* hook and (b) dispatch forwards the caller's args through
+// the chain. The local impl itself is covered in git.test.ts.
+describe("built-in worktree:* defaults", () => {
+	test("registers a default for each worktree:* hook", () => {
+		const registry = new HookRegistry();
+		registerBuiltInDefaults(registry);
+
+		expect(registry.hasDefault("worktree:create")).toBe(true);
+		expect(registry.hasDefault("worktree:createFromBranch")).toBe(true);
+		expect(registry.hasDefault("worktree:remove")).toBe(true);
+		expect(registry.hasDefault("worktree:list")).toBe(true);
+	});
+
+	test("worktree:create dispatch forwards args through the chain", async () => {
+		const registry = new HookRegistry();
+		registerBuiltInDefaults(registry);
+
+		let pluginSaw: unknown = null;
+		registry.register("stub-plugin", "worktree:create", async (args) => {
+			pluginSaw = args;
+		});
+
+		const args = {
+			workspace: LOCAL_WS,
+			mainRepoPath: "/repos/main",
+			branch: "feat",
+			worktreePath: "/repos/feat",
+			startPoint: "origin/main",
+		};
+		const result = await registry.dispatch("worktree:create", args);
+
+		expect(result).toBeUndefined();
+		expect(pluginSaw).toEqual(args);
+	});
+
+	test("worktree:createFromBranch dispatch forwards args through the chain", async () => {
+		const registry = new HookRegistry();
+		registerBuiltInDefaults(registry);
+
+		let pluginSaw: unknown = null;
+		registry.register(
+			"stub-plugin",
+			"worktree:createFromBranch",
+			async (args) => {
+				pluginSaw = args;
+			},
+		);
+
+		const args = {
+			workspace: LOCAL_WS,
+			mainRepoPath: "/repos/main",
+			branch: "feat",
+			worktreePath: "/repos/feat",
+		};
+		const result = await registry.dispatch("worktree:createFromBranch", args);
+
+		expect(result).toBeUndefined();
+		expect(pluginSaw).toEqual(args);
+	});
+
+	test("worktree:remove dispatch forwards args through the chain", async () => {
+		const registry = new HookRegistry();
+		registerBuiltInDefaults(registry);
+
+		let pluginSaw: unknown = null;
+		registry.register("stub-plugin", "worktree:remove", async (args) => {
+			pluginSaw = args;
+		});
+
+		const args = {
+			workspace: LOCAL_WS,
+			mainRepoPath: "/repos/main",
+			worktreePath: "/repos/feat",
+		};
+		const result = await registry.dispatch("worktree:remove", args);
+
+		expect(result).toBeUndefined();
+		expect(pluginSaw).toEqual(args);
+	});
+
+	test("worktree:list dispatch forwards args and returns handler result", async () => {
+		const registry = new HookRegistry();
+		registerBuiltInDefaults(registry);
+
+		let pluginSaw: unknown = null;
+		registry.register("stub-plugin", "worktree:list", async (args) => {
+			pluginSaw = args;
+			return [{ path: "/x", branch: "main", isDetached: false, isBare: false }];
+		});
+
+		const args = { workspace: LOCAL_WS, mainRepoPath: "/repos/main" };
+		const result = await registry.dispatch("worktree:list", args);
+
+		expect(pluginSaw).toEqual(args);
+		expect(result).toEqual([
+			{ path: "/x", branch: "main", isDetached: false, isBare: false },
+		]);
 	});
 });

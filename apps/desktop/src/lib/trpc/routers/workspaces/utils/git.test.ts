@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	branchExistsOnRemote,
-	createWorktree,
+	createWorktreeLocal,
 	getCurrentBranch,
 	hasUnpushedCommits,
 	isUnbornHeadError,
@@ -390,7 +390,11 @@ describe("Shell Environment", () => {
 	}, 10_000);
 });
 
-describe("createWorktree hook tolerance", () => {
+// These tests exercise the local git implementation (post-checkout
+// hook tolerance, destination-exists handling). The public
+// createWorktree() wrapper dispatches through the plugin registry;
+// that indirection is covered in main/lib/plugins/defaults.test.ts.
+describe("createWorktreeLocal hook tolerance", () => {
 	beforeEach(() => {
 		mkdirSync(TEST_DIR, { recursive: true });
 	});
@@ -413,12 +417,12 @@ describe("createWorktree hook tolerance", () => {
 		execSync(`chmod +x "${hookPath}"`);
 
 		const worktreePath = join(TEST_DIR, "worktree-hook-failure-wt");
-		await createWorktree(
-			repoPath,
-			"feature/hook-failure",
+		await createWorktreeLocal({
+			mainRepoPath: repoPath,
+			branch: "feature/hook-failure",
 			worktreePath,
-			"HEAD",
-		);
+			startPoint: "HEAD",
+		});
 
 		expect(existsSync(worktreePath)).toBe(true);
 		const currentBranch = execSync("git rev-parse --abbrev-ref HEAD", {
@@ -438,7 +442,12 @@ describe("createWorktree hook tolerance", () => {
 		writeFileSync(join(worktreePath, "keep.txt"), "keep");
 
 		await expect(
-			createWorktree(repoPath, "feature/existing-path", worktreePath, "HEAD"),
+			createWorktreeLocal({
+				mainRepoPath: repoPath,
+				branch: "feature/existing-path",
+				worktreePath,
+				startPoint: "HEAD",
+			}),
 		).rejects.toThrow("already exists");
 	}, 10_000);
 });
